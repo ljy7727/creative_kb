@@ -1,9 +1,14 @@
 import 'dart:convert';
 
+import 'package:drift/drift.dart' show Value;
+
 import '../../../core/db/database.dart';
 import '../../../core/llm/llm_client.dart';
+import '../../../core/llm/model_availability.dart';
 import '../../../core/llm/providers.dart';
 import '../../../core/storage/secure_keys.dart';
+import '../../../core/tasks/cost_estimator.dart';
+import '../../../core/tasks/usage_ledger.dart';
 import 'kb_ai_gateway.dart';
 import 'kb_embedding_config.dart';
 
@@ -13,13 +18,7 @@ import 'kb_embedding_config.dart';
 Future<({ProviderRow provider, ModelRow model})?> pickKbChatModel(
   AppDatabase db,
 ) async {
-  final candidates = <({ProviderRow provider, ModelRow model})>[];
-  for (final provider in await db.providersDao.getAll()) {
-    if (provider.keyRef == null || provider.keyRef!.isEmpty) continue;
-    for (final model in await db.modelsDao.activeByProvider(provider.id)) {
-      candidates.add((provider: provider, model: model));
-    }
-  }
+  final candidates = await ChatModelAvailability(db).get();
   if (candidates.isEmpty) return null;
   int rank(ModelRow model) {
     final tags = decodeTags(model.tags);
@@ -32,15 +31,9 @@ Future<({ProviderRow provider, ModelRow model})?> pickKbChatModel(
   return candidates.first;
 }
 
-/// 任一厂商「有 Key 且有启用模型」即视为 AI 可用（跟随 providers/models 表变化）。
+/// 任一厂商「有 Key 且有启用对话模型」即视为 AI 可用。
 Future<bool> hasUsableChatModel(AppDatabase db) async {
-  for (final provider in await db.providersDao.getAll()) {
-    if (provider.keyRef == null || provider.keyRef!.isEmpty) continue;
-    if ((await db.modelsDao.activeByProvider(provider.id)).isNotEmpty) {
-      return true;
-    }
-  }
-  return false;
+  return (await ChatModelAvailability(db).get()).isNotEmpty;
 }
 
 List<String> decodeTags(String raw) {
@@ -106,33 +99,140 @@ class LlmClientKbAiGateway implements KbAiGateway {
     required String model,
     required String text,
   }) async {
-    // 嵌入厂商以 kb.embedding_model 设置为准（模型名一致性由调用方保证）。
+    // 队列可能保留旧模型任务，配置切换后拒绝执行，防止向量模型标签错配。
     final config = await KbEmbeddingConfigResolver.resolve(_db);
     if (config == null) {
       throw const KbAiNotConfiguredException('未配置嵌入模型，无法向量化');
+    }
+    if (model != config.model) {
+      throw const KbAiNotConfiguredException('嵌入模型配置已变更，请按当前配置重新向量化');
     }
     final provider = await _db.providersDao.byId(config.providerId);
     if (provider == null || (provider.keyRef ?? '').isEmpty) {
       throw const KbAiNotConfiguredException('嵌入模型厂商不存在或未配置 Key');
     }
-    final apiKey = await _secureKeys.read(provider.keyRef!);
-    if (apiKey == null || apiKey.isEmpty) {
-      throw KbAiNotConfiguredException(
-        '未找到厂商「${provider.name}」的 API Key，请到设置中重新保存',
+    final quota = await UsageLedger(_db).dailyUsage();
+    if (quota.exceeded) {
+      await _recordEmbeddingUsage(
+        providerName: provider.name,
+        model: config.model,
+        status: UsageStatus.blocked,
+        usage: const UsageInfo(inputTokens: 0, outputTokens: 0),
+        durationMs: 0,
+        error: quota.blockedMessage(),
       );
+      throw KbQuotaExceededException(quota.blockedMessage());
     }
-    final vectors = await _client.embed(
-      provider: ProviderConfig(
+    final watch = Stopwatch()..start();
+    var usage = const UsageInfo(inputTokens: 0, outputTokens: 0);
+    late final List<List<double>> vectors;
+    try {
+      final apiKey = await _secureKeys.read(provider.keyRef!);
+      if (apiKey == null || apiKey.isEmpty) {
+        throw const KbAiNotConfiguredException('未找到嵌入厂商的 API Key，请到设置中重新保存');
+      }
+      final requestProvider = ProviderConfig(
         name: provider.name,
         baseUrl: provider.baseUrl,
         apiKey: apiKey,
-      ),
-      model: config.model,
-      texts: [text],
-    );
-    if (vectors.isEmpty) {
-      throw const KbAiNotConfiguredException('嵌入接口返回为空');
+      );
+      // max_tokens 仅封顶聊天输出，嵌入接口不支持，不能透传单次上限。
+      usage = estimateEmbeddingUsage([text]);
+      final client = _client;
+      if (client is EmbeddingUsageClient) {
+        final result = await (client as EmbeddingUsageClient).embedWithUsage(
+          provider: requestProvider,
+          model: config.model,
+          texts: [text],
+        );
+        vectors = result.vectors;
+        usage = result.usage;
+      } else {
+        vectors = await client.embed(
+          provider: requestProvider,
+          model: config.model,
+          texts: [text],
+        );
+      }
+      if (vectors.length != 1 ||
+          vectors.first.isEmpty ||
+          vectors.first.any((value) => !value.isFinite)) {
+        throw LlmServerException('嵌入接口返回无效向量');
+      }
+    } catch (error) {
+      await _recordEmbeddingUsage(
+        providerName: provider.name,
+        model: config.model,
+        status: UsageStatus.error,
+        usage: usage,
+        durationMs: watch.elapsedMilliseconds,
+        // 厂商异常可能含输入或 Key，既不持久化也不继续向队列传播原文。
+        error: '嵌入请求失败；未返回用量时按输入字符数估算',
+      );
+      const message = '嵌入请求失败，请检查厂商配置或稍后重试';
+      // 保留类型化错误供调用方处理，但不携带厂商原文或 cause。
+      throw switch (error) {
+        KbAiNotConfiguredException() => const KbAiNotConfiguredException(
+          '未找到嵌入厂商的 API Key，请到设置中重新保存',
+        ),
+        LlmAuthException() => LlmAuthException(
+          message,
+          statusCode: error.statusCode,
+        ),
+        LlmRateLimitException() => LlmRateLimitException(
+          message,
+          statusCode: error.statusCode,
+        ),
+        LlmServerException() => LlmServerException(
+          message,
+          statusCode: error.statusCode,
+        ),
+        LlmBadRequestException() => LlmBadRequestException(
+          message,
+          statusCode: error.statusCode,
+        ),
+        LlmNetworkException() => LlmNetworkException(message),
+        LlmCancelledException() => LlmCancelledException(message),
+        _ => LlmException(message),
+      };
     }
+    await _recordEmbeddingUsage(
+      providerName: provider.name,
+      model: config.model,
+      status: UsageStatus.ok,
+      usage: usage,
+      durationMs: watch.elapsedMilliseconds,
+    );
     return vectors.first;
+  }
+
+  Future<void> _recordEmbeddingUsage({
+    required String providerName,
+    required String model,
+    required UsageStatus status,
+    required UsageInfo usage,
+    required int durationMs,
+    String? error,
+  }) async {
+    await _db.usageLogDao.add(
+      UsageLogsCompanion.insert(
+        module: 'kb',
+        taskType: 'kb_embed',
+        providerName: providerName,
+        model: model,
+        inputTokens: Value(usage.inputTokens),
+        outputTokens: Value(usage.outputTokens),
+        durationMs: Value(durationMs),
+        costEstimate: Value(
+          await CostEstimator(_db).estimate(
+            modelId: model,
+            inputTokens: usage.inputTokens,
+            outputTokens: usage.outputTokens,
+          ),
+        ),
+        status: status,
+        error: Value(error),
+      ),
+    );
   }
 }

@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 
 import '../../../core/db/database.dart';
 import '../../../shared/empty_state.dart';
+import '../../../shared/workspace_header.dart';
 import '../usage_providers.dart';
 import '../widgets/usage_charts.dart';
 import '../widgets/usage_detail_table.dart';
@@ -25,62 +26,122 @@ class UsagePage extends ConsumerWidget {
     final totals = ref.watch(usageTotalsProvider);
     final recent = ref.watch(usageRecentProvider);
 
+    void refresh() {
+      ref.invalidate(usageTotalsProvider);
+      ref.invalidate(usageRecentProvider);
+    }
+
     return Scaffold(
-      appBar: AppBar(title: const Text('用量统计')),
-      body: totals.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, stackTrace) => EmptyState(
-          icon: Icons.error_outline,
-          title: '用量数据加载失败',
-          hint: '$error',
-        ),
-        data: (data) {
-          final entries = recent.asData?.value ?? const <UsageLogEntry>[];
-          if (data.totalTokens == 0 && entries.isEmpty) {
-            return const EmptyState(
-              icon: Icons.insights_outlined,
-              title: '暂无用量记录',
-              hint: '执行 AI 任务后，这里将展示 token 用量、模块占比、模型分布与费用参考。',
-            );
-          }
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              _SummaryCards(totals: data),
-              const SizedBox(height: 16),
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final pie = _SectionCard(
-                    title: '按模块占比（输出 token）',
-                    child: UsagePieChart(data: data.outputByModule),
-                  );
-                  final bar = _SectionCard(
-                    title: '按模型柱状（输出 token）',
-                    child: UsageBarChart(data: data.outputByModel),
-                  );
-                  if (constraints.maxWidth >= 900) {
-                    return Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(child: pie),
-                        const SizedBox(width: 16),
-                        Expanded(child: bar),
-                      ],
-                    );
-                  }
-                  return Column(
-                    children: [pie, const SizedBox(height: 16), bar],
-                  );
-                },
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1200),
+          child: CustomScrollView(
+            slivers: [
+              SliverToBoxAdapter(
+                child: WorkspaceHeader(
+                  title: '用量统计',
+                  subtitle: '了解每次 AI 调用的投入，让创作开销清晰可见。',
+                  icon: Icons.insights_outlined,
+                  actions: [
+                    OutlinedButton.icon(
+                      onPressed: refresh,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('刷新数据'),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 16),
-              _SectionCard(
-                title: '最近明细（最多 50 条，费用为参考估值）',
-                child: UsageDetailTable(entries: entries),
+              SliverToBoxAdapter(
+                child: totals.when(
+                  loading: () =>
+                      const Center(child: CircularProgressIndicator()),
+                  error: (error, stackTrace) => EmptyState(
+                    icon: Icons.error_outline,
+                    title: '用量数据加载失败',
+                    hint: '$error',
+                    actionLabel: '重试',
+                    onAction: refresh,
+                  ),
+                  data: (data) {
+                    final entries =
+                        recent.asData?.value ?? const <UsageLogEntry>[];
+                    if (data.totalTokens == 0 &&
+                        !recent.isLoading &&
+                        !recent.hasError &&
+                        entries.isEmpty) {
+                      return const EmptyState(
+                        icon: Icons.insights_outlined,
+                        title: '暂无用量记录',
+                        hint: '执行 AI 任务后，这里将展示 token 用量、模块占比、模型分布与费用参考。',
+                      );
+                    }
+                    return Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _SummaryCards(totals: data),
+                          const SizedBox(height: 16),
+                          LayoutBuilder(
+                            builder: (context, constraints) {
+                              final pie = _SectionCard(
+                                title: '按模块占比（输出 token）',
+                                child: UsagePieChart(data: data.outputByModule),
+                              );
+                              final bar = _SectionCard(
+                                title: '按模型柱状（输出 token）',
+                                child: UsageBarChart(data: data.outputByModel),
+                              );
+                              if (constraints.maxWidth >= 900) {
+                                return Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(child: pie),
+                                    const SizedBox(width: 16),
+                                    Expanded(child: bar),
+                                  ],
+                                );
+                              }
+                              return Column(
+                                children: [
+                                  pie,
+                                  const SizedBox(height: 16),
+                                  bar,
+                                ],
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 16),
+                          _SectionCard(
+                            title: '最近明细（最多 50 条，费用为参考估值）',
+                            child: recent.when(
+                              loading: () => const Padding(
+                                padding: EdgeInsets.all(24),
+                                child: Center(
+                                  child: CircularProgressIndicator(),
+                                ),
+                              ),
+                              error: (error, _) => EmptyState(
+                                icon: Icons.error_outline,
+                                title: '用量明细加载失败',
+                                hint: '$error',
+                                actionLabel: '重试明细',
+                                onAction: () =>
+                                    ref.invalidate(usageRecentProvider),
+                              ),
+                              data: (entries) =>
+                                  UsageDetailTable(entries: entries),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
               ),
             ],
-          );
-        },
+          ),
+        ),
       ),
     );
   }
@@ -121,6 +182,7 @@ class _SummaryCards extends StatelessWidget {
     final cards = <Widget>[
       _statCard(
         context,
+        icon: Icons.today_outlined,
         title: '今日 token',
         value: _intFormat.format(totals.todayTotal),
         subtitle:
@@ -129,6 +191,7 @@ class _SummaryCards extends StatelessWidget {
       ),
       _statCard(
         context,
+        icon: Icons.layers_outlined,
         title: '累计 token',
         value: _intFormat.format(totals.totalTokens),
         subtitle:
@@ -137,6 +200,7 @@ class _SummaryCards extends StatelessWidget {
       ),
       _statCard(
         context,
+        icon: Icons.payments_outlined,
         title: '费用参考（元）',
         value: '¥${_fmtCost(totals.totalCost)}',
         subtitle: '今日 ¥${_fmtCost(totals.todayCost)}（估值）',
@@ -145,7 +209,7 @@ class _SummaryCards extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         if (constraints.maxWidth >= 700) {
-          // ListView 内高度无界，Row 不能用 stretch。
+          // 滚动内容内高度无界，Row 不能用 stretch。
           return Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -171,6 +235,7 @@ class _SummaryCards extends StatelessWidget {
 
   Widget _statCard(
     BuildContext context, {
+    required IconData icon,
     required String title,
     required String value,
     required String subtitle,
@@ -183,17 +248,30 @@ class _SummaryCards extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              title,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
+            Row(
+              children: [
+                Icon(icon, size: 18, color: theme.colorScheme.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 6),
-            Text(
-              value,
-              style: theme.textTheme.headlineSmall?.copyWith(
-                fontWeight: FontWeight.w700,
+            const SizedBox(height: 14),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                value,
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: theme.colorScheme.primary,
+                ),
               ),
             ),
             const SizedBox(height: 6),

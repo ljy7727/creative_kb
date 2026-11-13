@@ -84,6 +84,7 @@ void main() {
   Future<void> pumpWizard(
     WidgetTester tester, {
     bool aiAvailable = true,
+    bool embeddingConfigFails = false,
     String initialText = '（粘贴的资料原文）',
   }) async {
     await tester.pumpWidget(
@@ -98,6 +99,10 @@ void main() {
           schemaRegistryProvider.overrideWith((ref) async => seededSchemas),
           kbAiAvailableProvider.overrideWithValue(AsyncValue.data(aiAvailable)),
           kbAiGatewayProvider.overrideWithValue(gateway),
+          if (embeddingConfigFails)
+            embeddingConfigProvider.overrideWith(
+              (ref) async => throw StateError('嵌入配置读取失败'),
+            ),
           kbIngestTaskProvider.overrideWith(
             (ref) => KbIngestTask(
               db,
@@ -111,6 +116,40 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('无聊天模型时手动整理入库仍会使用已配置的嵌入模型', (tester) async {
+    final providerId = await db.providersDao.add(
+      ProvidersCompanion.insert(
+        name: 'Embedding',
+        baseUrl: 'https://example.invalid/v1',
+        presetCode: 'custom',
+        keyRef: const Value('test-key-ref'),
+      ),
+    );
+    await KbEmbeddingConfigResolver.save(
+      db,
+      providerId: providerId,
+      model: 'embedding-only',
+    );
+    await pumpWizard(tester, aiAvailable: false);
+    for (final label in [
+      '下一步：AI 清洗',
+      '跳过 AI，手动整理',
+      '下一步：预览',
+      '下一步：入库',
+      '确认入库',
+    ]) {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('入库完成'), findsOneWidget);
+    expect(gateway.completeCalls, 0);
+    expect(gateway.embedCalls, 1);
+    final entry = await db.kbEntriesDao.byName('未命名条目');
+    expect(entry, isNotNull);
+    final vector = await db.embeddingsDao.byEntry(entry!.id);
+    expect(vector?.model, 'embedding-only');
+  });
 
   testWidgets('向导 2→5 步数据流：AI 清洗 → 校验映射 → 预览 → 入库+关联+向量化', (tester) async {
     // 配置嵌入模型（provider 带 keyRef + kb.embedding_model 设置），入库后自动向量化。
@@ -199,6 +238,30 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('入库完成'), findsOneWidget);
     expect(await db.kbEntriesDao.byName('青云宗'), isNotNull);
+  });
+
+  testWidgets('条目落库后嵌入配置失败仍显示入库完成，禁止重复提交', (tester) async {
+    await db.appSettingsDao.set(AppSettingKeys.quickIngest, 'true');
+    gateway.enqueue(qingyunResponse);
+    await pumpWizard(tester, embeddingConfigFails: true);
+    await tester.tap(find.text('下一步：AI 清洗'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AI 清洗并分类'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('下一步（极速入库）'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认入库'));
+    await tester.pumpAndSettle();
+    expect(await db.kbEntriesDao.byName('青云宗'), isNotNull);
+    expect(find.text('入库完成'), findsOneWidget);
+    expect(find.textContaining('不影响入库'), findsWidgets);
+    expect(find.text('确认入库'), findsNothing);
+    expect(
+      (await db.kbEntriesDao.getAll()).where(
+        (entry) => entry.entryName == '青云宗',
+      ),
+      hasLength(1),
+    );
   });
 
   testWidgets('未配置 AI：清洗按钮置灰引导，跳过 AI 手动整理仍可走完入库', (tester) async {

@@ -53,6 +53,7 @@ class BackupService {
     this.memosDir,
     this.appVersion,
     this.snapshotDb,
+    this.markdownExporter,
   });
 
   /// drift 主库文件（app.db）。
@@ -74,6 +75,7 @@ class BackupService {
   /// SQLite 一致性快照执行器（页面层注入 drift `VACUUM INTO` 包装；
   /// 未注入时退化为文件复制，纯单测环境注入假快照）。
   final Future<void> Function(File target)? snapshotDb;
+  final Future<Map<String, String>> Function(File snapshot)? markdownExporter;
 
   static const _dbEntryName = 'app.db';
   static const _manifestEntryName = 'manifest.json';
@@ -93,6 +95,13 @@ class BackupService {
     try {
       await _createSnapshot(snapshot);
       archive.addFile(_entryFromFile(snapshot, _dbEntryName));
+      final exportMarkdown = markdownExporter;
+      if (exportMarkdown != null) {
+        final documents = await exportMarkdown(snapshot);
+        for (final document in documents.entries) {
+          archive.addFile(ArchiveFile.string(document.key, document.value));
+        }
+      }
     } finally {
       if (snapshot.existsSync()) await snapshot.delete();
     }

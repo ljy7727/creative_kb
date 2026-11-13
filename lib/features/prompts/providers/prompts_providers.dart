@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/db/database.dart';
 import '../../../core/db/database_provider.dart';
+import '../../../core/llm/model_availability.dart';
 import '../services/prompt_ai_contracts.dart';
 import '../services/prompt_ai_invoker_impl.dart';
 import '../services/prompt_repository.dart';
@@ -22,17 +23,11 @@ final promptAiServiceProvider = Provider<PromptAiService>(
   (ref) => PromptAiService(ref.watch(promptAiInvokerProvider)),
 );
 
-/// 「AI 可用」：已配置 Key 的厂商中存在启用中的模型（与 fragments 模块
+/// 「AI 可用」：已配置 Key 的厂商中存在启用中的对话模型（与 fragments 模块
 /// pickOptimizeModel 的选取语义一致；docs/01 第四节：未配置时 AI 按钮 disabled）。
-final promptAiReadyProvider = FutureProvider<bool>((ref) async {
+final promptAiReadyProvider = StreamProvider<bool>((ref) {
   final db = ref.watch(appDatabaseProvider);
-  final providers = await db.providersDao.getAll();
-  for (final provider in providers) {
-    if (provider.keyRef == null || provider.keyRef!.isEmpty) continue;
-    final models = await db.modelsDao.activeByProvider(provider.id);
-    if (models.isNotEmpty) return true;
-  }
-  return false;
+  return ChatModelAvailability(db).watch().map((choices) => choices.isNotEmpty);
 });
 
 /// 列表筛选状态：类型 + 分类 + 关键词（docs/02 模块C「分类与检索」）。

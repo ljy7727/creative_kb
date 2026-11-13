@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/router.dart';
 import 'features/kb/pages/kb_entry_detail_page.dart';
@@ -9,24 +10,26 @@ import 'features/fragments/pages/fragment_detail_page.dart';
 import 'features/prompts/pages/prompt_detail_page.dart';
 import 'features/prompts/pages/prompt_generate_page.dart';
 import 'features/prompts/pages/prompt_optimize_page.dart';
+import 'features/settings/providers/settings_providers.dart';
 import 'features/shell/app_shell.dart';
 import 'shared/theme.dart';
 
 /// 应用根：Material 3 主题（深青色系 seed）+ 中文本地化 + 响应式导航壳。
-class CreativeKbApp extends StatelessWidget {
+class CreativeKbApp extends ConsumerWidget {
   const CreativeKbApp({super.key});
 
   /// 品牌种子色（v0.7 视觉系统见 shared/theme.dart）。
   static const seedColor = AppTheme.seed;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final themeMode = ref.watch(themeModeProvider).value ?? ThemeMode.system;
     return MaterialApp(
       title: '创作知识库',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
-      themeMode: ThemeMode.system,
+      themeMode: themeMode,
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,

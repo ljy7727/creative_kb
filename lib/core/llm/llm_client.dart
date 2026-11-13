@@ -33,6 +33,29 @@ class UsageInfo {
   final bool estimated;
 }
 
+/// 可选能力，保持仅实现 [LlmClient] 的客户端与 fake 兼容。
+abstract interface class EmbeddingUsageClient {
+  Future<EmbeddingResult> embedWithUsage({
+    required ProviderConfig provider,
+    required String model,
+    required List<String> texts,
+  });
+}
+
+class EmbeddingResult {
+  const EmbeddingResult({required this.vectors, required this.usage});
+
+  final List<List<double>> vectors;
+  final UsageInfo usage;
+}
+
+UsageInfo estimateEmbeddingUsage(List<String> texts) => UsageInfo(
+  inputTokens: (texts.fold<int>(0, (sum, text) => sum + text.length) / 4)
+      .ceil(),
+  outputTokens: 0,
+  estimated: true,
+);
+
 /// 单次对话结果：content 为全部增量拼接；usage 为记账依据（core/tasks 消费）。
 class ChatResult {
   const ChatResult({
@@ -197,7 +220,7 @@ List<String> sseDataPayloads(String frame) {
 // ---------------------------------------------------------------------------
 
 /// OpenAI 兼容协议客户端（DeepSeek/通义/豆包/智谱及任意自定义 baseUrl）。
-class OpenAiCompatLlmClient implements LlmClient {
+class OpenAiCompatLlmClient implements LlmClient, EmbeddingUsageClient {
   OpenAiCompatLlmClient({
     Dio? dio,
     this.connectTimeout = const Duration(seconds: 15),
@@ -331,6 +354,17 @@ class OpenAiCompatLlmClient implements LlmClient {
     required ProviderConfig provider,
     required String model,
     required List<String> texts,
+  }) async => (await embedWithUsage(
+    provider: provider,
+    model: model,
+    texts: texts,
+  )).vectors;
+
+  @override
+  Future<EmbeddingResult> embedWithUsage({
+    required ProviderConfig provider,
+    required String model,
+    required List<String> texts,
   }) async {
     final Response<Map<String, dynamic>> resp;
     try {
@@ -361,7 +395,17 @@ class OpenAiCompatLlmClient implements LlmClient {
       fallbackIndex++;
     }
     entries.sort((a, b) => a.$1.compareTo(b.$1));
-    return [for (final (_, vector) in entries) vector];
+    final rawUsage = resp.data?['usage'];
+    final input = rawUsage is Map
+        ? rawUsage['prompt_tokens'] ?? rawUsage['total_tokens']
+        : null;
+    final usage = input is num && input.isFinite && input >= 0
+        ? UsageInfo(inputTokens: input.toInt(), outputTokens: 0)
+        : estimateEmbeddingUsage(texts);
+    return EmbeddingResult(
+      vectors: [for (final (_, vector) in entries) vector],
+      usage: usage,
+    );
   }
 
   // -- 内部 -----------------------------------------------------------------

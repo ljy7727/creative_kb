@@ -75,6 +75,10 @@ class TaskContext {
   /// 本次执行累计上报的用量（含重试的各次尝试），收尾统一落账。
   final List<UsageReport> reports = <UsageReport>[];
 
+  /// Gateways shared with direct search can log requests themselves.
+  /// Keep queue state, but do not add a second zero-token usage row.
+  bool usageRecordedExternally = false;
+
   /// handler 通过它向 task_queue.result 写回结果（通常为 JSON 字符串）。
   String? result;
 
@@ -318,6 +322,7 @@ class TaskRunner {
       reports: context.reports,
       status: UsageStatus.ok,
       fallbackDurationMs: wallMs,
+      writeSyntheticWhenEmpty: !context.usageRecordedExternally,
     );
     await _completeWithRow(context.taskId);
   }
@@ -337,6 +342,7 @@ class TaskRunner {
       status: UsageStatus.error,
       error: text,
       fallbackDurationMs: wallMs,
+      writeSyntheticWhenEmpty: !context.usageRecordedExternally,
     );
     await _completeWithRow(context.taskId);
   }

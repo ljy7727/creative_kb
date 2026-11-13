@@ -72,7 +72,10 @@ void main() {
     await tester.enterText(find.byType(TextField).first, '不存在的关键词xyz');
     await tester.pumpAndSettle();
 
-    expect(find.text('还没有提示词'), findsOneWidget);
+    expect(find.text('没有匹配的提示词'), findsOneWidget);
     expect(find.text('笏板场景'), findsNothing);
+    await tester.tap(find.text('清除筛选'));
+    await tester.pumpAndSettle();
+    expect(find.text('笏板场景'), findsOneWidget);
   });
 }

@@ -5,6 +5,7 @@
 import '../../../core/db/database.dart';
 import '../../../core/llm/intensity.dart';
 import '../../../core/llm/llm_client.dart';
+import '../../../core/llm/model_availability.dart';
 import '../../../core/llm/providers.dart';
 import '../../../core/storage/secure_keys.dart';
 import '../../../core/tasks/usage_ledger.dart';
@@ -107,17 +108,11 @@ class LlmPromptAiInvoker implements PromptAiInvoker {
     }
   }
 
-  /// 取第一个「已存 Key 且有启用模型」的厂商及其首个启用模型
+  /// 取第一个「已存 Key 且有启用对话模型」的厂商及其首个可用对话模型
   /// （与 fragments pickOptimizeModel / kb hasUsableChatModel 同语义）。
   Future<(ProviderRow, ModelRow)?> _pickModel() async {
-    final providers = await _db.providersDao.getAll();
-    for (final provider in providers) {
-      final keyRef = provider.keyRef;
-      if (keyRef == null || keyRef.isEmpty) continue;
-      final models = await _db.modelsDao.activeByProvider(provider.id);
-      if (models.isNotEmpty) return (provider, models.first);
-    }
-    return null;
+    final choice = (await ChatModelAvailability(_db).get()).firstOrNull;
+    return choice == null ? null : (choice.provider, choice.model);
   }
 
   /// code → IntensityParams：intensity_presets 表未命中或参数非法时按默认（不设限）。

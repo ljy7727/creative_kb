@@ -8,6 +8,7 @@ import '../../../core/db/database.dart';
 import '../../../core/db/database_provider.dart';
 import '../../../core/llm/intensity.dart';
 import '../../../core/llm/llm_client.dart';
+import '../../../core/llm/model_availability.dart';
 import '../../../core/llm/providers.dart';
 import '../../../core/llm/structured_output.dart';
 import '../../../core/storage/secure_keys.dart';
@@ -136,18 +137,12 @@ final fragmentAiInvokerProvider = Provider<FragmentAiInvoker>(
   (ref) => StructuredOutputInvoker(),
 );
 
-/// 选取用于优化的厂商与模型：取第一个配置了 Key 且有启用模型的厂商。
+/// 选取用于优化的厂商与模型：取首个配置了 Key 的厂商的可用对话模型。
 /// 无可用模型返回 null（由调用方决定提示文案）。
 Future<({ProviderRow provider, ModelRow model})?> pickOptimizeModel(
   AppDatabase db,
 ) async {
-  final providers = await db.providersDao.getAll();
-  for (final provider in providers) {
-    if (provider.keyRef == null || provider.keyRef!.isEmpty) continue;
-    final models = await db.modelsDao.activeByProvider(provider.id);
-    if (models.isNotEmpty) return (provider: provider, model: models.first);
-  }
-  return null;
+  return (await ChatModelAvailability(db).get()).firstOrNull;
 }
 
 /// AI 就绪状态摘要（录入页/详情页置灰与提示用）。
@@ -158,16 +153,16 @@ class OptimizeAiContext {
   final String modelId;
 }
 
-/// 未就绪（未配置可用模型）时以 null 值结束而非抛错——抛 StateError 会触发
-/// riverpod 自动重试；数据库未注入（冒烟壳层）时以 AsyncError 结束。
-final optimizeAiContextProvider = FutureProvider<OptimizeAiContext?>((
-  ref,
-) async {
+/// 持续监听厂商与模型配置；未就绪时发出 null，避免抛错触发自动重试。
+/// 数据库未注入（冒烟壳层）时以 AsyncError 结束。
+final optimizeAiContextProvider = StreamProvider<OptimizeAiContext?>((ref) {
   final db = ref.watch(appDatabaseProvider);
-  final pick = await pickOptimizeModel(db);
-  if (pick == null) return null;
-  return OptimizeAiContext(
-    providerName: pick.provider.name,
-    modelId: pick.model.modelId,
-  );
+  return ChatModelAvailability(db).watch().map((choices) {
+    final pick = choices.firstOrNull;
+    if (pick == null) return null;
+    return OptimizeAiContext(
+      providerName: pick.provider.name,
+      modelId: pick.model.modelId,
+    );
+  });
 });

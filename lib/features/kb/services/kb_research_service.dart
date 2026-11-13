@@ -10,7 +10,7 @@ import '../../../core/db/database.dart';
 import '../../../core/llm/deepseek_tools.dart';
 import '../../../core/llm/llm_client.dart';
 import '../../../core/llm/providers.dart';
-import '../../../core/seed/price_table.dart';
+import '../../../core/tasks/cost_estimator.dart';
 import '../../../core/storage/secure_keys.dart';
 import 'kb_ingest_task.dart';
 
@@ -160,7 +160,7 @@ class KbResearchService {
           ChatMessage.user(trimmedTopic),
         ],
         temperature: 0.4,
-        maxTokens: 512,
+        maxTokens: maxTokens != null && maxTokens < 512 ? maxTokens : 512,
       );
       inputTokens += completion.usage.inputTokens;
       outputTokens += completion.usage.outputTokens;
@@ -228,9 +228,10 @@ class KbResearchService {
     // —— 阶段 3：抓取正文（可选，仅抓前几条含 URL 的条目）
     final fetched = <({String title, String url, String content})>[];
     if (fetchPages) {
-      for (final item in collected.where((i) => i.url.trim().isNotEmpty).take(
-        _maxFetchPages,
-      )) {
+      for (final item
+          in collected
+              .where((i) => i.url.trim().isNotEmpty)
+              .take(_maxFetchPages)) {
         if (cancelled()) {
           return _cancelled(
             queries: queries,
@@ -238,7 +239,9 @@ class KbResearchService {
             fetchedPages: fetched.length,
           );
         }
-        onStage?.call('抓取正文：${item.siteName.isEmpty ? item.url : item.siteName}');
+        onStage?.call(
+          '抓取正文：${item.siteName.isEmpty ? item.url : item.siteName}',
+        );
         try {
           final page = await tools.fetch(apiKey: apiKey, url: item.url);
           if (page.content.trim().isNotEmpty) {
@@ -257,7 +260,11 @@ class KbResearchService {
     // —— 阶段 4：汇总素材并交给 KbIngestTask 结构化
     // maxTokens 下限 8192：素材量大，2048/4096 档位会把 JSON 输出截断成非法格式。
     if (cancelled()) {
-      return _cancelled(queries: queries, items: collected, fetchedPages: fetched.length);
+      return _cancelled(
+        queries: queries,
+        items: collected,
+        fetchedPages: fetched.length,
+      );
     }
     onStage?.call('结构化整理（${collected.length} 条资料）…');
     final material = _buildMaterial(trimmedTopic, collected, fetched);
@@ -352,12 +359,18 @@ class KbResearchService {
       ..writeln('以下是用联网搜索收集的创作资料（主题：$topic）。')
       ..writeln()
       ..writeln('整理要求：')
-      ..writeln('1. 资料围绕同一主题时整理为 1 条综合条目（如「李白的一生」→ 条目「李白」）；'
-          '只有资料明显覆盖多个互不相关的主题时才拆分多个条目。')
-      ..writeln('2. 人物生平、历史事件、事物演进类主题：contentMd 必须按时间顺序组织，'
-          '用「## 时期/年份」小节或时间轴列表呈现（如出生早年到晚年）。')
-      ..writeln('3. cleaned 只写素材要点汇总（800 字以内），不要逐字保留全部原文，'
-          '避免输出过长导致 JSON 被截断。')
+      ..writeln(
+        '1. 资料围绕同一主题时整理为 1 条综合条目（如「李白的一生」→ 条目「李白」）；'
+        '只有资料明显覆盖多个互不相关的主题时才拆分多个条目。',
+      )
+      ..writeln(
+        '2. 人物生平、历史事件、事物演进类主题：contentMd 必须按时间顺序组织，'
+        '用「## 时期/年份」小节或时间轴列表呈现（如出生早年到晚年）。',
+      )
+      ..writeln(
+        '3. cleaned 只写素材要点汇总（800 字以内），不要逐字保留全部原文，'
+        '避免输出过长导致 JSON 被截断。',
+      )
       ..writeln('4. 把用到的来源 URL 写入条目 contentMd 末尾的「## 来源」小节（一行一条）。')
       ..writeln();
     for (final item in items) {
@@ -405,9 +418,9 @@ class KbResearchService {
     required int durationMs,
     required UsageStatus status,
     String? error,
-  }) {
+  }) async {
     final cost = status == UsageStatus.ok && model != '-'
-        ? PriceTable.estimateCost(
+        ? await CostEstimator(_db).estimate(
             modelId: model,
             inputTokens: inputTokens,
             outputTokens: outputTokens,

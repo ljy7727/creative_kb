@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:creative_kb/core/db/app_setting_keys.dart';
 import 'package:creative_kb/core/db/database.dart';
 import 'package:creative_kb/core/llm/deepseek_tools.dart';
 import 'package:creative_kb/core/llm/llm_client.dart';
@@ -50,6 +51,7 @@ class _ScriptedLlmClient implements LlmClient {
   int calls = 0;
   ProviderConfig? lastProvider;
   String? lastModel;
+  int? lastMaxTokens;
 
   @override
   Future<ChatResult> chat({
@@ -65,6 +67,7 @@ class _ScriptedLlmClient implements LlmClient {
     calls++;
     lastProvider = provider;
     lastModel = model;
+    lastMaxTokens = maxTokens;
     return ChatResult(
       content: responses.removeAt(0),
       usage: const UsageInfo(inputTokens: 30, outputTokens: 20),
@@ -79,7 +82,9 @@ class _ScriptedLlmClient implements LlmClient {
     required ProviderConfig provider,
     required String model,
     required List<String> texts,
-  }) async => [for (final _ in texts) const [1.0, 0.0]];
+  }) async => [
+    for (final _ in texts) const [1.0, 0.0],
+  ];
 }
 
 void main() {
@@ -136,23 +141,22 @@ void main() {
     return providerId;
   }
 
-  KbResearchService buildService(DeepSeekToolsClient tools) => KbResearchService(
-    db,
-    tools: tools,
-    ingest: KbIngestTask(
-      db,
-      gateway: gateway,
-      loadSchemas: () => registry.load(),
-    ),
-    client: llm,
-    secureKeys: SecureKeys(store: keyStore),
-  );
+  KbResearchService buildService(DeepSeekToolsClient tools) =>
+      KbResearchService(
+        db,
+        tools: tools,
+        ingest: KbIngestTask(
+          db,
+          gateway: gateway,
+          loadSchemas: () => registry.load(),
+        ),
+        client: llm,
+        secureKeys: SecureKeys(store: keyStore),
+      );
 
   test('完整管线：生成检索词 → 搜索去重 → 抓取 → 结构化入库结果', () async {
     await seedDeepSeekProvider();
-    llm = _ScriptedLlmClient([
-      '{"queries":["唐朝官服","唐朝俸禄"]}',
-    ]);
+    llm = _ScriptedLlmClient(['{"queries":["唐朝官服","唐朝俸禄"]}']);
     gateway.enqueue(ingestJson);
     var searchCalls = 0;
     var fetchCalls = 0;
@@ -192,9 +196,7 @@ void main() {
         },
       );
     });
-    final tools = DeepSeekToolsClient(
-      dio: Dio()..httpClientAdapter = adapter,
-    );
+    final tools = DeepSeekToolsClient(dio: Dio()..httpClientAdapter = adapter);
     final service = buildService(tools);
     final outcome = await service.run(
       topic: '唐朝官员服饰与俸禄',
@@ -238,10 +240,8 @@ void main() {
           (options) async => ResponseBody.fromString('{}', 200),
         ),
     );
-    final outcome = await buildService(tools).run(
-      topic: '任意主题',
-      intensity: await standardIntensity(),
-    );
+    final outcome = await buildService(tools)
+        .run(topic: '任意主题', intensity: await standardIntensity());
     expect(outcome.error, contains('DeepSeek'));
     expect(outcome.ingest, isNull);
   });
@@ -276,10 +276,8 @@ void main() {
     });
     final tools = DeepSeekToolsClient(dio: Dio()..httpClientAdapter = adapter);
     // 不传 fetchPages：验证默认关闭。
-    final outcome = await buildService(tools).run(
-      topic: '李白的一生',
-      intensity: await standardIntensity(),
-    );
+    final outcome = await buildService(tools)
+        .run(topic: '李白的一生', intensity: await standardIntensity());
     expect(fetchCalls, 0);
     expect(outcome.fetchedPages, 0);
     expect(outcome.ingest?.result, isNotNull);
@@ -295,7 +293,11 @@ void main() {
         return ResponseBody.fromString(
           jsonEncode({
             'results': [
-              {'title': 'T$searchCalls', 'url': 'https://e.com/$searchCalls', 'summary': 'S'},
+              {
+                'title': 'T$searchCalls',
+                'url': 'https://e.com/$searchCalls',
+                'summary': 'S',
+              },
             ],
           }),
           200,
@@ -340,6 +342,30 @@ void main() {
     expect(llm.calls, 0);
   });
 
+  test('单次输出上限同时约束检索词与结构化整理', () async {
+    await seedDeepSeekProvider();
+    await db.appSettingsDao.set(AppSettingKeys.singleTaskMaxTokens, '128');
+    llm = _ScriptedLlmClient(['{"queries":["唐朝官服"]}']);
+    gateway.enqueue(ingestJson);
+    final tools = DeepSeekToolsClient(
+      dio: Dio()
+        ..httpClientAdapter = FakeAdapter(
+          (_) async => ResponseBody.fromString(
+            '{"results":[{"title":"官服","url":"https://example.com/a","summary":"参考资料"}]}',
+            200,
+            headers: {
+              Headers.contentTypeHeader: [Headers.jsonContentType],
+            },
+          ),
+        ),
+    );
+    final outcome = await buildService(tools)
+        .run(topic: '唐朝官服', intensity: await standardIntensity());
+    expect(outcome.error, isNull);
+    expect(llm.lastMaxTokens, 128);
+    expect(gateway.lastMaxTokens, 128);
+  });
+
   test('检索词 JSON 非法：回退为主题原文检索', () async {
     await seedDeepSeekProvider();
     llm = _ScriptedLlmClient(['不是 JSON']);
@@ -368,9 +394,7 @@ void main() {
         },
       );
     });
-    final tools = DeepSeekToolsClient(
-      dio: Dio()..httpClientAdapter = adapter,
-    );
+    final tools = DeepSeekToolsClient(dio: Dio()..httpClientAdapter = adapter);
     final outcome = await buildService(tools).run(
       topic: '唐朝官服',
       intensity: await standardIntensity(),

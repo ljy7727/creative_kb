@@ -77,6 +77,7 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
   bool _aiUsed = false;
 
   bool _aiRunning = false;
+  bool _manualRunning = false;
   String? _aiError;
 
   final List<_Draft> _drafts = <_Draft>[];
@@ -103,6 +104,7 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
     if (precomputed != null) {
       _aiUsed = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
         _applyPrecomputed(precomputed);
       });
     }
@@ -143,7 +145,9 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
   // ———— 步骤 2：AI 清洗+分类 ————
 
   Future<void> _runAi() async {
-    if (_aiRunning) return;
+    if (_aiRunning || _manualRunning || _textController.text.trim().isEmpty) {
+      return;
+    }
     setState(() {
       _aiRunning = true;
       _aiError = null;
@@ -196,6 +200,7 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
 
   Future<void> _applyResult(KbIngestResult result) async {
     final schemas = await ref.read(schemaRegistryProvider.future);
+    if (!mounted) return;
     final schemaId =
         schemaById(schemas, result.proposedSchemaId)?.id ??
         KbSchema.generalSchemaId;
@@ -238,22 +243,34 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
 
   /// 无 AI 时的手动整理：单条草稿，原文作正文，分类「未分类」，Schema 按关键词建议。
   Future<void> _manualDraft() async {
-    final schemas = await ref.read(schemaRegistryProvider.future);
-    final schema = suggestSchemaFor(schemas, _textController.text);
-    setState(() {
-      _drafts
-        ..clear()
-        ..add(
-          _Draft(
-            entryName: '未命名条目',
-            categoryPath: '未分类',
-            schemaId: schema.id,
-            contentMd: _textController.text,
-          ),
-        );
-      _aiUsed = false;
-      _step = _Step.mapping;
-    });
+    if (_manualRunning || _aiRunning || _textController.text.trim().isEmpty) {
+      return;
+    }
+    setState(() => _manualRunning = true);
+    try {
+      final schemas = await ref.read(schemaRegistryProvider.future);
+      if (!mounted) return;
+      final schema = suggestSchemaFor(schemas, _textController.text);
+      setState(() {
+        _drafts
+          ..clear()
+          ..add(
+            _Draft(
+              entryName: '未命名条目',
+              categoryPath: '未分类',
+              schemaId: schema.id,
+              contentMd: _textController.text,
+            ),
+          );
+        _aiUsed = false;
+        _step = _Step.mapping;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _aiError = '载入整理模板失败：$e');
+    } finally {
+      if (mounted) setState(() => _manualRunning = false);
+    }
   }
 
   // ———— 文件导入 ————
@@ -265,7 +282,7 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
         type: FileType.custom,
         allowedExtensions: const ['txt', 'md'],
       );
-      if (file == null) return;
+      if (file == null || !mounted) return;
       final path = file.path;
       final text = path != null
           ? await File(path).readAsString()
@@ -295,12 +312,25 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
 
   List<String> _allMappingIssues(List<KbSchema> schemas) {
     final issues = <String>[];
+    final existingEntries = ref.watch(kbEntriesStreamProvider);
+    if (existingEntries.hasError) {
+      issues.add('库内条目读取失败，暂时无法检查重名。请稍后重新打开向导。');
+    } else if (!existingEntries.hasValue) {
+      issues.add('正在检查库内条目名称…');
+    }
+    final existingNames = {
+      for (final entry in existingEntries.value ?? const <KbEntry>[])
+        entry.entryName,
+    };
     final nameCount = <String, int>{};
     for (final draft in _drafts) {
       if (!draft.include) continue;
       final name = draft.entryName.trim();
       nameCount[name] = (nameCount[name] ?? 0) + 1;
       final prefix = name.isEmpty ? '未命名条目' : '「$name」';
+      if (existingNames.contains(name)) {
+        issues.add('$prefix：库内已存在同名条目，请修改名称或取消勾选。');
+      }
       issues.addAll(_validateDraft(draft, schemas).map((s) => '$prefix：$s'));
     }
     final duplicates = [
@@ -314,13 +344,14 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
   // ———— 步骤 5：入库 ————
 
   Future<void> _confirmIngest() async {
-    if (_ingesting) return;
+    if (_ingesting || _done) return;
     setState(() {
       _ingesting = true;
       _ingestError = null;
     });
     try {
       final schemas = await ref.read(schemaRegistryProvider.future);
+      if (!mounted) return;
       final included = _drafts.where((d) => d.include).toList();
       if (included.isEmpty) {
         setState(() {
@@ -358,39 +389,40 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
       final report = await ref
           .read(kbEntryServiceProvider)
           .createEntries(inputs);
+      if (!mounted) return;
 
       // 可选向量化：配置了嵌入模型才入队（失败不阻塞入库，docs/02 D2）。
       // 统一经全局 TaskRunner 处理（bridge 注册的 kb_embed 处理器），
       // 避免与 runner 的遗留任务恢复重复处理同一行。
       var vectorQueued = false;
       var vectorNote = '未配置嵌入模型，跳过向量化（条目将标记「未向量化」）';
-      final config = await ref.read(embeddingConfigProvider.future);
-      var aiReady = false;
       try {
-        aiReady = await ref.read(kbAiAvailableProvider.future);
-      } catch (_) {
-        aiReady = false;
-      }
-      if (config != null && aiReady) {
-        ref.read(kbQueueBridgeProvider); // 注册 kb_embed 处理器（副作用桥）
-        final runner = ref.read(taskRunnerProvider);
-        var failed = 0;
-        for (final id in report.entryIds) {
-          final taskId = await runner.enqueue(
-            module: KbVectorTaskService.module,
-            taskType: KbVectorTaskService.taskType,
-            payload: {'entryId': id, 'model': config.model},
-          );
-          final row = await runner.whenFinished(taskId);
-          if (row.status == QueueTaskStatus.success) {
-            vectorQueued = true;
-          } else {
-            failed++;
+        final config = await ref.read(embeddingConfigProvider.future);
+        if (!mounted) return;
+        if (config != null) {
+          ref.read(kbQueueBridgeProvider);
+          final runner = ref.read(taskRunnerProvider);
+          var failed = 0;
+          for (final id in report.entryIds) {
+            final taskId = await runner.enqueue(
+              module: KbVectorTaskService.module,
+              taskType: KbVectorTaskService.taskType,
+              payload: {'entryId': id, 'model': config.model},
+            );
+            final row = await runner.whenFinished(taskId);
+            if (row.status == QueueTaskStatus.success) {
+              vectorQueued = true;
+            } else {
+              failed++;
+            }
           }
+          vectorNote = failed == 0
+              ? '已向量化 ${report.entryIds.length} 条，可参与语义检索'
+              : '向量化 $failed 条失败（不影响入库），可稍后在条目页重试';
         }
-        vectorNote = failed == 0
-            ? '已向量化 ${report.entryIds.length} 条，可参与语义检索'
-            : '向量化 $failed 条失败（不影响入库），可稍后在条目页重试';
+      } catch (_) {
+        // The entry transaction is already committed; enrichment is optional.
+        vectorNote = '向量化暂不可用（不影响入库），可稍后在条目页重试';
       }
       if (!mounted) return;
       setState(() {
@@ -464,7 +496,7 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
           const Divider(height: 1),
           Expanded(child: _body(schemas, categories, presets, aiAvailable)),
           const Divider(height: 1),
-          _bottomBar(quickIngest, schemas),
+          SafeArea(top: false, child: _bottomBar(quickIngest, schemas)),
         ],
       ),
     );
@@ -574,7 +606,7 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     ),
                     SizedBox(width: 12),
-                    Text('正在清洗与分类，请稍候……'),
+                    Expanded(child: Text('正在清洗与分类，请稍候……')),
                   ],
                 ),
               ),
@@ -610,14 +642,14 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
             Tooltip(
               message: aiAvailable ? '使用已配置的模型清洗、拆分并建议分类' : '请先在设置中配置 API Key',
               child: FilledButton.icon(
-                onPressed: aiAvailable ? _runAi : null,
+                onPressed: aiAvailable && !_manualRunning ? _runAi : null,
                 icon: const Icon(Icons.auto_fix_high_outlined),
                 label: const Text('AI 清洗并分类'),
               ),
             ),
             const SizedBox(height: 8),
             OutlinedButton.icon(
-              onPressed: _manualDraft,
+              onPressed: _manualRunning ? null : _manualDraft,
               icon: const Icon(Icons.edit_note_outlined),
               label: const Text('跳过 AI，手动整理'),
             ),
@@ -630,54 +662,48 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
   Widget _mappingBody(List<KbSchema> schemas, List<KbCategory> categories) {
     final categoryPaths = [for (final c in categories) c.path];
     final issues = _allMappingIssues(schemas);
-    return Column(
+    return ListView(
+      padding: const EdgeInsets.all(16),
       children: [
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              Text(
-                '第 3 步：校验映射（可修改分类与字段）',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '分类路径不存在会自动逐级创建；带 * 为 Schema 必填字段。',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 12),
-              for (var i = 0; i < _drafts.length; i++)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: _DraftCard(
-                    key: ValueKey(_drafts[i]),
-                    index: i,
-                    draft: _drafts[i],
-                    schemas: schemas,
-                    categories: categoryPaths,
-                    issues: _drafts[i].include
-                        ? _validateDraft(_drafts[i], schemas)
-                        : const <String>[],
-                    onChanged: (_) => setState(() {}),
-                    onRemove: () => setState(() => _drafts.removeAt(i)),
-                  ),
-                ),
-              OutlinedButton.icon(
-                onPressed: () => setState(() {
-                  _drafts.add(
-                    _Draft(
-                      entryName: '',
-                      categoryPath: '未分类',
-                      schemaId: schemas.first.id,
-                      contentMd: '',
-                    ),
-                  );
-                }),
-                icon: const Icon(Icons.add),
-                label: const Text('手动加一条'),
-              ),
-            ],
+        Text(
+          '第 3 步：校验映射（可修改分类与字段）',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '分类路径不存在会自动逐级创建；带 * 为 Schema 必填字段。',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 12),
+        for (var i = 0; i < _drafts.length; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: _DraftCard(
+              key: ValueKey(_drafts[i]),
+              index: i,
+              draft: _drafts[i],
+              schemas: schemas,
+              categories: categoryPaths,
+              issues: _drafts[i].include
+                  ? _validateDraft(_drafts[i], schemas)
+                  : const <String>[],
+              onChanged: (_) => setState(() {}),
+              onRemove: () => setState(() => _drafts.removeAt(i)),
+            ),
           ),
+        OutlinedButton.icon(
+          onPressed: () => setState(() {
+            _drafts.add(
+              _Draft(
+                entryName: '',
+                categoryPath: '未分类',
+                schemaId: schemas.first.id,
+                contentMd: '',
+              ),
+            );
+          }),
+          icon: const Icon(Icons.add),
+          label: const Text('手动加一条'),
         ),
         if (issues.isNotEmpty)
           Material(
@@ -719,58 +745,14 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
   }
 
   Future<void> _editPreviewDraft(_Draft draft) async {
-    final summaryCtrl = TextEditingController(text: draft.summary);
-    final contentCtrl = TextEditingController(text: draft.contentMd);
-    final saved = await showDialog<bool>(
+    final saved = await showDialog<({String summary, String content})>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('编辑：${draft.entryName}'),
-        content: SizedBox(
-          width: 520,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: summaryCtrl,
-                maxLines: 2,
-                decoration: const InputDecoration(
-                  labelText: '概述',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: contentCtrl,
-                maxLines: 12,
-                decoration: const InputDecoration(
-                  labelText: '正文（Markdown）',
-                  alignLabelWithHint: true,
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
+      builder: (_) => _PreviewDraftEditor(draft: draft),
     );
-    final newSummary = summaryCtrl.text;
-    final newContent = contentCtrl.text;
-    summaryCtrl.dispose();
-    contentCtrl.dispose();
-    if (saved == true && mounted) {
+    if (saved != null && mounted) {
       setState(() {
-        draft.summary = newSummary;
-        draft.contentMd = newContent;
+        draft.summary = saved.summary;
+        draft.contentMd = saved.content;
       });
     }
   }
@@ -816,9 +798,11 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
                     color: _vectorQueued ? Colors.green : Colors.orange,
                   ),
                   const SizedBox(width: 6),
-                  Text(
-                    _finishNote ?? '',
-                    style: Theme.of(context).textTheme.bodySmall,
+                  Flexible(
+                    child: Text(
+                      _finishNote ?? '',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
                   ),
                 ],
               ),
@@ -890,7 +874,10 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
         primary = null; // 按钮在步骤体内
         break;
       case _Step.mapping:
-        enabled = _allMappingIssues(schemas).isEmpty;
+        enabled =
+            schemas.isNotEmpty &&
+            _drafts.any((draft) => draft.include) &&
+            _allMappingIssues(schemas).isEmpty;
         primary = FilledButton(
           onPressed: enabled
               ? () => setState(
@@ -912,31 +899,35 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
     }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      child: Row(
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        spacing: 8,
+        runSpacing: 8,
         children: [
           if (_step != _Step.input && !_done)
             OutlinedButton(
-              onPressed: () => setState(() {
-                switch (_step) {
-                  case _Step.ai:
-                    _step = _Step.input;
-                    break;
-                  case _Step.mapping:
-                    _step = _Step.ai;
-                    break;
-                  case _Step.preview:
-                    _step = _Step.mapping;
-                    break;
-                  case _Step.ingest:
-                    _step = quickIngest ? _Step.mapping : _Step.preview;
-                    break;
-                  case _Step.input:
-                    break;
-                }
-              }),
+              onPressed: _aiRunning || _manualRunning || _ingesting
+                  ? null
+                  : () => setState(() {
+                      switch (_step) {
+                        case _Step.ai:
+                          _step = _Step.input;
+                          break;
+                        case _Step.mapping:
+                          _step = _Step.ai;
+                          break;
+                        case _Step.preview:
+                          _step = _Step.mapping;
+                          break;
+                        case _Step.ingest:
+                          _step = quickIngest ? _Step.mapping : _Step.preview;
+                          break;
+                        case _Step.input:
+                          break;
+                      }
+                    }),
               child: const Text('上一步'),
             ),
-          const Spacer(),
           ?primary,
         ],
       ),
@@ -956,13 +947,15 @@ class _WizardStepper extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final currentIndex = _Step.values.indexOf(current);
-    return Padding(
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       child: Row(
         children: [
           for (var i = 0; i < _labels.length; i++) ...[
             if (i > 0)
-              Expanded(
+              SizedBox(
+                width: 16,
                 child: Divider(
                   color: i <= currentIndex
                       ? theme.colorScheme.primary
@@ -1023,6 +1016,7 @@ class _IntensityDropdown extends StatelessWidget {
     return SizedBox(
       width: 220,
       child: DropdownButtonFormField<String>(
+        isExpanded: true,
         initialValue: current?.code,
         decoration: const InputDecoration(
           labelText: '思考强度',
@@ -1154,7 +1148,7 @@ class _DraftCardState extends ConsumerState<_DraftCard> {
         ),
       ),
     );
-    if (picked != null) {
+    if (picked != null && mounted) {
       _category.text = picked;
       _update((d) => d.categoryPath = picked);
     }
@@ -1222,6 +1216,7 @@ class _DraftCardState extends ConsumerState<_DraftCard> {
             ),
             const SizedBox(height: 10),
             DropdownButtonFormField<String>(
+              isExpanded: true,
               initialValue: schema?.id,
               decoration: const InputDecoration(
                 labelText: '适用 Schema',
@@ -1340,6 +1335,74 @@ class _DraftCardState extends ConsumerState<_DraftCard> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _PreviewDraftEditor extends StatefulWidget {
+  const _PreviewDraftEditor({required this.draft});
+
+  final _Draft draft;
+
+  @override
+  State<_PreviewDraftEditor> createState() => _PreviewDraftEditorState();
+}
+
+class _PreviewDraftEditorState extends State<_PreviewDraftEditor> {
+  late final _summary = TextEditingController(text: widget.draft.summary);
+  late final _content = TextEditingController(text: widget.draft.contentMd);
+
+  @override
+  void dispose() {
+    // Keep controllers alive until the dialog's closing transition finishes.
+    _summary.dispose();
+    _content.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      scrollable: true,
+      title: Text('编辑：${widget.draft.entryName}'),
+      content: SizedBox(
+        width: 520,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _summary,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: '概述',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _content,
+              maxLines: 12,
+              decoration: const InputDecoration(
+                labelText: '正文（Markdown）',
+                alignLabelWithHint: true,
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () =>
+              Navigator.of(context)
+                  .pop((summary: _summary.text, content: _content.text)),
+          child: const Text('保存'),
+        ),
+      ],
     );
   }
 }

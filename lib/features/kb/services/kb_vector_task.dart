@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:drift/drift.dart';
+
 import '../../../core/db/database.dart';
 import '../../../core/search/vector_index.dart';
 import 'kb_ai_gateway.dart';
@@ -34,9 +36,18 @@ class KbVectorTaskService {
   Future<({int success, int failed, int skipped})> processPending({
     int limit = 10,
   }) async {
-    final tasks = (await _db.taskQueueDao.pending(limit: limit))
-        .where((t) => t.module == module && t.taskType == taskType)
-        .toList();
+    if (limit <= 0) return (success: 0, failed: 0, skipped: 0);
+    final tasks =
+        await (_db.select(_db.taskQueue)
+              ..where(
+                (t) =>
+                    t.status.equalsValue(QueueTaskStatus.pending) &
+                    t.module.equals(module) &
+                    t.taskType.equals(taskType),
+              )
+              ..orderBy([(t) => OrderingTerm.asc(t.id)])
+              ..limit(limit))
+            .get();
     var success = 0;
     var failed = 0;
     var skipped = 0;
@@ -89,17 +100,36 @@ class KbVectorTaskService {
     if (gw == null) {
       throw const KbAiNotConfiguredException('未配置嵌入模型，无法向量化');
     }
+    if (model.trim().isEmpty) throw const FormatException('嵌入模型不能为空');
     final entry = await _db.kbEntriesDao.byId(entryId);
     if (entry == null) {
       throw StateError('条目不存在：$entryId');
     }
-    final vector = await gw.embed(model: model, text: embeddingTextFor(entry));
-    await _db.embeddingsDao.upsert(
-      entryId: entryId,
-      model: model,
+    final text = embeddingTextFor(entry);
+    final vector = await gw.embed(model: model, text: text);
+    if (vector.isEmpty || vector.any((value) => !value.isFinite)) {
+      throw const FormatException('嵌入向量必须是非空的有限数字数组');
+    }
+    final bytes = VectorCodec.encodeFloat32Le(vector);
+    if (VectorCodec.decodeFloat32Le(
+      bytes,
       dim: vector.length,
-      vector: VectorCodec.encodeFloat32Le(vector),
-    );
+    ).any((value) => !value.isFinite)) {
+      throw const FormatException('嵌入向量超出 float32 范围');
+    }
+    await _db.transaction(() async {
+      // HTTP 请求期间条目可能被编辑或删除，不能写回旧内容的向量。
+      final current = await _db.kbEntriesDao.byId(entryId);
+      if (current == null || embeddingTextFor(current) != text) {
+        throw StateError('条目已变更或删除，请重新向量化');
+      }
+      await _db.embeddingsDao.upsert(
+        entryId: entryId,
+        model: model,
+        dim: vector.length,
+        vector: bytes,
+      );
+    });
   }
 
   /// 条目是否已有向量（UI「未向量化」标记依据）。

@@ -24,6 +24,21 @@ class _KbSearchPageState extends ConsumerState<KbSearchPage> {
   bool _searching = false;
   String? _error;
   String? _selectedCategory;
+  int _queryRevision = 0;
+
+  void _resetResults() {
+    _queryRevision++;
+    _searching = false;
+    _result = null;
+    _error = null;
+  }
+
+  void _selectCategory(String? path) {
+    setState(() {
+      _selectedCategory = path;
+      _resetResults();
+    });
+  }
 
   @override
   void dispose() {
@@ -34,36 +49,53 @@ class _KbSearchPageState extends ConsumerState<KbSearchPage> {
   Future<void> _runSearch() async {
     final query = _queryController.text.trim();
     if (query.isEmpty || _searching) return;
+    final revision = _queryRevision;
+    final category = _selectedCategory;
     setState(() {
       _searching = true;
       _error = null;
     });
     try {
       HybridEmbedding? semantic;
-      final config = await ref.read(embeddingConfigProvider.future);
-      var aiReady = false;
+      String? configNotice;
       try {
-        aiReady = await ref.read(kbAiAvailableProvider.future);
+        final config = await ref.read(embeddingConfigProvider.future);
+        if (!mounted || revision != _queryRevision) return;
+        if (config != null) {
+          final gateway = ref.read(kbAiGatewayProvider);
+          final model = config.model;
+          semantic = HybridEmbedding(
+            model: model,
+            embed: (text) => gateway.embed(model: model, text: text),
+          );
+        }
       } catch (_) {
-        aiReady = false;
+        configNotice = '嵌入配置暂时不可用，已使用本地关键词检索。';
       }
-      if (config != null && aiReady) {
-        final gateway = ref.read(kbAiGatewayProvider);
-        final model = config.model;
-        semantic = HybridEmbedding(
-          model: model,
-          embed: (text) => gateway.embed(model: model, text: text),
-        );
-      }
+      if (!mounted || revision != _queryRevision) return;
       final service = ref.read(hybridSearchServiceProvider);
-      final result = await service.search(query, semantic: semantic);
-      if (!mounted) return;
-      setState(() => _result = result);
+      final result = await service.search(
+        query,
+        semantic: semantic,
+        categoryPath: category,
+      );
+      if (!mounted || revision != _queryRevision) return;
+      setState(
+        () => _result = configNotice == null
+            ? result
+            : HybridSearchResult(
+                hits: result.hits,
+                semanticUsed: result.semanticUsed,
+                notice: configNotice,
+              ),
+      );
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || revision != _queryRevision) return;
       setState(() => _error = '检索失败：$e');
     } finally {
-      if (mounted) setState(() => _searching = false);
+      if (mounted && revision == _queryRevision) {
+        setState(() => _searching = false);
+      }
     }
   }
 
@@ -88,6 +120,7 @@ class _KbSearchPageState extends ConsumerState<KbSearchPage> {
                   controller: _queryController,
                   searching: _searching,
                   onSubmit: _runSearch,
+                  onChanged: (_) => setState(_resetResults),
                   onPickCategory: showTree
                       ? () => _showCategorySheet(context, nodes, counts)
                       : null,
@@ -103,6 +136,7 @@ class _KbSearchPageState extends ConsumerState<KbSearchPage> {
                 controller: _queryController,
                 searching: _searching,
                 onSubmit: _runSearch,
+                onChanged: (_) => setState(_resetResults),
               ),
               _buildNotice(),
               const Divider(height: 1),
@@ -121,15 +155,13 @@ class _KbSearchPageState extends ConsumerState<KbSearchPage> {
                               visualDensity: VisualDensity.compact,
                               selected: _selectedCategory == null,
                               title: const Text('全部分类'),
-                              onTap: () =>
-                                  setState(() => _selectedCategory = null),
+                              onTap: () => _selectCategory(null),
                             ),
                             CategoryTreeView(
                               nodes: nodes,
                               directCounts: counts,
                               selectedPath: _selectedCategory,
-                              onSelect: (path) =>
-                                  setState(() => _selectedCategory = path),
+                              onSelect: _selectCategory,
                             ),
                           ],
                         ),
@@ -172,8 +204,16 @@ class _KbSearchPageState extends ConsumerState<KbSearchPage> {
     }
     if (_result == null) {
       // 未搜索时展示最近条目（浏览模式）。
-      final entries =
+      var entries =
           ref.watch(kbEntriesStreamProvider).value ?? const <KbEntry>[];
+      if (_selectedCategory != null) {
+        entries = entries
+            .where(
+              (entry) =>
+                  inCategorySubtree(entry.categoryPath, _selectedCategory!),
+            )
+            .toList();
+      }
       if (entries.isEmpty) {
         return const EmptyState(
           icon: Icons.search,
@@ -219,7 +259,7 @@ class _KbSearchPageState extends ConsumerState<KbSearchPage> {
                 title: const Text('全部分类'),
                 onTap: () {
                   Navigator.of(sheetContext).pop();
-                  setState(() => _selectedCategory = null);
+                  _selectCategory(null);
                 },
               ),
               CategoryTreeView(
@@ -228,7 +268,7 @@ class _KbSearchPageState extends ConsumerState<KbSearchPage> {
                 selectedPath: _selectedCategory,
                 onSelect: (path) {
                   Navigator.of(sheetContext).pop();
-                  setState(() => _selectedCategory = path);
+                  _selectCategory(path);
                 },
               ),
             ],
@@ -244,12 +284,14 @@ class _SearchBar extends StatelessWidget {
     required this.controller,
     required this.searching,
     required this.onSubmit,
+    required this.onChanged,
     this.onPickCategory,
   });
 
   final TextEditingController controller;
   final bool searching;
   final VoidCallback onSubmit;
+  final ValueChanged<String> onChanged;
   final VoidCallback? onPickCategory;
 
   @override
@@ -263,6 +305,7 @@ class _SearchBar extends StatelessWidget {
               controller: controller,
               textInputAction: TextInputAction.search,
               onSubmitted: (_) => onSubmit(),
+              onChanged: onChanged,
               decoration: InputDecoration(
                 isDense: true,
                 prefixIcon: const Icon(Icons.search),
@@ -324,11 +367,13 @@ class _HitList extends ConsumerWidget {
                 padding: const EdgeInsets.only(left: 16, right: 16),
                 child: Row(
                   children: [
-                    Text(
-                      '综合 ${hit.score.toStringAsFixed(3)}'
-                      '（关键词 ${hit.ftsScore.toStringAsFixed(2)}'
-                      ' · 语义 ${hit.vectorScore.toStringAsFixed(2)}）',
-                      style: Theme.of(context).textTheme.labelSmall,
+                    Expanded(
+                      child: Text(
+                        '综合 ${hit.score.toStringAsFixed(3)}'
+                        '（关键词 ${hit.ftsScore.toStringAsFixed(2)}'
+                        ' · 语义 ${hit.vectorScore.toStringAsFixed(2)}）',
+                        style: Theme.of(context).textTheme.labelSmall,
+                      ),
                     ),
                   ],
                 ),
@@ -340,7 +385,7 @@ class _HitList extends ConsumerWidget {
     }
     final fallback = fallbackEntries ?? const <KbEntry>[];
     return ListView.builder(
-      padding: const EdgeInsets.only(bottom: 24),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       itemCount: fallback.length,
       itemBuilder: (context, index) {
         final entry = fallback[index];

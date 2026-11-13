@@ -17,4 +17,7 @@ abstract final class AppSettingKeys {
 
   /// 启动时自动检查更新，默认开。
   static const updateAutoCheck = 'update.auto_check';
+
+  /// 外观主题：system | light | dark，默认跟随系统。
+  static const themeMode = 'ui.theme_mode';
 }

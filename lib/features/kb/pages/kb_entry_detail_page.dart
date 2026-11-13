@@ -30,6 +30,7 @@ class KbEntryDetailPage extends ConsumerStatefulWidget {
 
 class _KbEntryDetailPageState extends ConsumerState<KbEntryDetailPage> {
   bool _editing = false;
+  bool _saving = false;
 
   // —— 编辑态（进入编辑时才创建控制器）。
   TextEditingController? _nameCtrl;
@@ -55,6 +56,12 @@ class _KbEntryDetailPageState extends ConsumerState<KbEntryDetailPage> {
     _contentCtrl?.dispose();
     _tagsCtrl?.dispose();
     _relatedCtrl?.dispose();
+    _nameCtrl = null;
+    _categoryCtrl = null;
+    _summaryCtrl = null;
+    _contentCtrl = null;
+    _tagsCtrl = null;
+    _relatedCtrl = null;
     for (final ctrl in _extraCtrls.values) {
       ctrl.dispose();
     }
@@ -94,52 +101,59 @@ class _KbEntryDetailPageState extends ConsumerState<KbEntryDetailPage> {
   }
 
   Future<void> _save(KbEntry entry) async {
+    if (_saving || !_editing) return;
     final name = _nameCtrl?.text.trim() ?? '';
     if (name.isEmpty) {
       _toast('条目名称不能为空');
       return;
     }
-    final schemas = await ref.read(schemaRegistryProvider.future);
-    final schema = _schemaId == null ? null : schemaById(schemas, _schemaId!);
-    // Schema 字段外的原有扩展键原样保留（编辑不丢数据）。
-    final extra = <String, Object?>{...decodeJsonObject(entry.extra)};
-    if (schema != null) {
-      for (final field in schema.fields) {
-        final text = _extraCtrls[field.key]?.text.trim() ?? '';
-        if (text.isEmpty) {
-          extra.remove(field.key);
-        } else {
-          extra[field.key] = field.type == KbSchemaFieldType.number
-              ? (num.tryParse(text) ?? text)
-              : text;
+    FocusScope.of(context).unfocus();
+    setState(() => _saving = true);
+    try {
+      final schemas = await ref.read(schemaRegistryProvider.future);
+      if (!mounted) return;
+      final schema = _schemaId == null ? null : schemaById(schemas, _schemaId!);
+      // Schema 字段外的原有扩展键原样保留（编辑不丢数据）。
+      final extra = <String, Object?>{...decodeJsonObject(entry.extra)};
+      if (schema != null) {
+        for (final field in schema.fields) {
+          final text = _extraCtrls[field.key]?.text.trim() ?? '';
+          if (text.isEmpty) {
+            extra.remove(field.key);
+          } else {
+            extra[field.key] = field.type == KbSchemaFieldType.number
+                ? (num.tryParse(text) ?? text)
+                : text;
+          }
+        }
+        final issues = schema.validateExtra(extra);
+        if (issues.isNotEmpty) {
+          _toast('校验未通过：${issues.join('；')}');
+          return;
         }
       }
-      final issues = schema.validateExtra(extra);
-      if (issues.isNotEmpty) {
-        _toast('校验未通过：${issues.join('；')}');
-        return;
-      }
-    }
-    final tags = splitNames(_tagsCtrl?.text);
-    final related = splitNames(_relatedCtrl?.text);
-    final updated = entry.copyWith(
-      entryName: name,
-      categoryPath: _categoryCtrl?.text.trim() ?? entry.categoryPath,
-      summary: _summaryCtrl?.text ?? entry.summary,
-      contentMd: _contentCtrl?.text ?? entry.contentMd,
-      tags: jsonEncode(tags),
-      extra: jsonEncode(extra),
-      credibility: Value(_credibility),
-      updatedAt: DateTime.now(),
-    );
-    try {
+      final tags = splitNames(_tagsCtrl?.text);
+      final related = splitNames(_relatedCtrl?.text);
+      final updated = entry.copyWith(
+        entryName: name,
+        categoryPath: _categoryCtrl?.text.trim() ?? entry.categoryPath,
+        summary: _summaryCtrl?.text ?? entry.summary,
+        contentMd: _contentCtrl?.text ?? entry.contentMd,
+        tags: jsonEncode(tags),
+        extra: jsonEncode(extra),
+        credibility: Value(_credibility),
+        updatedAt: DateTime.now(),
+      );
       final pending = await ref
           .read(kbEntryServiceProvider)
           .updateEntry(updated, related: related);
+      if (!mounted) return;
       _endEdit();
       _toast(pending.isEmpty ? '已保存' : '已保存；待创建关联：${pending.join('、')}');
     } catch (e) {
       _toast('保存失败：$e');
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -164,7 +178,7 @@ class _KbEntryDetailPageState extends ConsumerState<KbEntryDetailPage> {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
     try {
       await ref.read(kbEntryServiceProvider).deleteEntry(widget.entryId);
       if (!mounted) return;
@@ -175,18 +189,13 @@ class _KbEntryDetailPageState extends ConsumerState<KbEntryDetailPage> {
   }
 
   Future<void> _vectorizeNow(KbEntry entry) async {
-    final config = await ref.read(embeddingConfigProvider.future);
-    var aiReady = false;
     try {
-      aiReady = await ref.read(kbAiAvailableProvider.future);
-    } catch (_) {
-      aiReady = false;
-    }
-    if (config == null || !aiReady) {
-      _toast('请先在设置中配置 API Key 与嵌入模型');
-      return;
-    }
-    try {
+      final config = await ref.read(embeddingConfigProvider.future);
+      if (!mounted) return;
+      if (config == null) {
+        _toast('请先在设置中配置 API Key 与嵌入模型');
+        return;
+      }
       // 统一经全局 TaskRunner 处理（与入库向导一致，避免重复消费任务行）。
       ref.read(kbQueueBridgeProvider); // 注册 kb_embed 处理器（副作用桥）
       final runner = ref.read(taskRunnerProvider);
@@ -261,35 +270,42 @@ class _KbEntryDetailPageState extends ConsumerState<KbEntryDetailPage> {
               onPressed: () => _confirmDelete(current),
             ),
           ] else ...[
-            TextButton(onPressed: _endEdit, child: const Text('取消')),
+            TextButton(
+              onPressed: _saving ? null : _endEdit,
+              child: const Text('取消'),
+            ),
             Padding(
               padding: const EdgeInsets.only(right: 8),
               child: FilledButton(
-                onPressed: () => _save(current),
-                child: const Text('保存'),
+                onPressed: _saving ? null : () => _save(current),
+                child: Text(_saving ? '保存中…' : '保存'),
               ),
             ),
           ],
         ],
       ),
       body: _editing
-          ? _EditForm(
-              entry: current,
-              schemas: schemas,
-              schema: editSchema,
-              nameCtrl: _nameCtrl!,
-              categoryCtrl: _categoryCtrl!,
-              summaryCtrl: _summaryCtrl!,
-              contentCtrl: _contentCtrl!,
-              tagsCtrl: _tagsCtrl!,
-              relatedCtrl: _relatedCtrl!,
-              extraCtrls: _extraCtrls,
-              credibility: _credibility,
-              schemaId: editSchema?.id,
-              onPickCategory: _pickCategory,
-              onSchemaChanged: (id) => _changeEditSchema(current, schemas, id),
-              onCredibilityChanged: (value) =>
-                  setState(() => _credibility = value),
+          ? AbsorbPointer(
+              absorbing: _saving,
+              child: _EditForm(
+                entry: current,
+                schemas: schemas,
+                schema: editSchema,
+                nameCtrl: _nameCtrl!,
+                categoryCtrl: _categoryCtrl!,
+                summaryCtrl: _summaryCtrl!,
+                contentCtrl: _contentCtrl!,
+                tagsCtrl: _tagsCtrl!,
+                relatedCtrl: _relatedCtrl!,
+                extraCtrls: _extraCtrls,
+                credibility: _credibility,
+                schemaId: editSchema?.id,
+                onPickCategory: _pickCategory,
+                onSchemaChanged: (id) =>
+                    _changeEditSchema(current, schemas, id),
+                onCredibilityChanged: (value) =>
+                    setState(() => _credibility = value),
+              ),
             )
           : _ViewBody(
               entry: current,
@@ -317,7 +333,9 @@ class _KbEntryDetailPageState extends ConsumerState<KbEntryDetailPage> {
         ),
       ),
     );
-    if (picked != null) _categoryCtrl?.text = picked;
+    if (picked != null && mounted && _editing && !_saving) {
+      _categoryCtrl?.text = picked;
+    }
   }
 
   void _changeEditSchema(KbEntry entry, List<KbSchema> schemas, String? id) {
@@ -355,6 +373,7 @@ class _ViewBodyState extends ConsumerState<_ViewBody> {
   Future<EntryEmbedding?>? _vectorFuture;
   int _vectorFutureKey = -1;
   int _reloadTick = 0;
+  bool _vectorizing = false;
 
   @override
   void initState() {
@@ -365,9 +384,10 @@ class _ViewBodyState extends ConsumerState<_ViewBody> {
   @override
   void didUpdateWidget(covariant _ViewBody oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.entry.id != widget.entry.id ||
-        oldWidget.entry.updatedAt != widget.entry.updatedAt) {
+    if (oldWidget.entry != widget.entry) {
       _reloadRelated();
+      _vectorFutureKey = -1;
+      _reloadTick++;
     }
   }
 
@@ -471,17 +491,35 @@ class _ViewBodyState extends ConsumerState<_ViewBody> {
               key: ValueKey('vec_${entry.id}_$_reloadTick'),
               future: vectorizedFuture,
               builder: (context, snapshot) {
-                final embeddingAvailable =
-                    ref.watch(embeddingConfigProvider).value != null &&
-                    (ref.watch(kbAiAvailableProvider).value ?? false);
-                if (!embeddingAvailable) {
+                final configAsync = ref.watch(embeddingConfigProvider);
+                if (configAsync.isLoading) {
+                  return const Text('正在读取嵌入模型配置……');
+                }
+                if (configAsync.hasError) {
+                  return Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      const Text('嵌入模型配置加载失败'),
+                      TextButton(
+                        onPressed: () =>
+                            ref.invalidate(embeddingConfigProvider),
+                        child: const Text('重试配置'),
+                      ),
+                    ],
+                  );
+                }
+                final config = configAsync.value;
+                if (config == null) {
                   return Text(
                     '未配置嵌入模型，跳过向量化；配置后条目可向量化并参与语义检索。',
                     style: Theme.of(context).textTheme.bodySmall,
                   );
                 }
                 final row = snapshot.data;
-                if (row != null) {
+                if (snapshot.connectionState == ConnectionState.done &&
+                    row != null &&
+                    row.model == config.model) {
                   return const Row(
                     children: [
                       Icon(Icons.check_circle, size: 16, color: Colors.green),
@@ -490,7 +528,10 @@ class _ViewBodyState extends ConsumerState<_ViewBody> {
                     ],
                   );
                 }
-                return Row(
+                return Wrap(
+                  spacing: 10,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Container(
                       padding: const EdgeInsets.symmetric(
@@ -507,14 +548,24 @@ class _ViewBodyState extends ConsumerState<_ViewBody> {
                             ?.copyWith(color: Colors.orange.shade900),
                       ),
                     ),
-                    const SizedBox(width: 10),
                     TextButton.icon(
-                      onPressed: () async {
-                        await widget.onVectorize();
-                        if (mounted) setState(() => _reloadTick++);
-                      },
+                      onPressed: _vectorizing
+                          ? null
+                          : () async {
+                              setState(() => _vectorizing = true);
+                              try {
+                                await widget.onVectorize();
+                              } finally {
+                                if (mounted) {
+                                  setState(() {
+                                    _vectorizing = false;
+                                    _reloadTick++;
+                                  });
+                                }
+                              }
+                            },
                       icon: const Icon(Icons.cloud_upload_outlined, size: 16),
-                      label: const Text('立即向量化'),
+                      label: Text(_vectorizing ? '正在向量化' : '立即向量化'),
                     ),
                   ],
                 );

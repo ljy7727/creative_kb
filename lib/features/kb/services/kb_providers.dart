@@ -9,6 +9,7 @@ import '../../../core/db/app_setting_keys.dart';
 import '../../../core/db/database.dart';
 import '../../../core/db/database_provider.dart';
 import '../../../core/llm/deepseek_tools.dart';
+import '../../../core/llm/model_availability.dart';
 import '../../../core/seed/app_data_dir.dart';
 import '../../../core/search/hybrid_search.dart';
 import '../../../core/tasks/task_runner_provider.dart';
@@ -36,12 +37,12 @@ final kbAiGatewayProvider = Provider<KbAiGateway>((ref) {
   return LlmClientKbAiGateway(db);
 });
 
-/// 是否已配置可用对话模型：任一厂商「有 Key 且有启用模型」。
+/// 是否已配置可用对话模型：任一厂商「有 Key 且有启用的非嵌入模型」。
 /// 跟随 providers/models 表变化自动重算；未就绪按 false（AI 按钮置灰，docs/00 验收 2）。
 final kbAiAvailableProvider = StreamProvider<bool>((ref) {
   final db = ref.watch(kbDbProvider);
   if (db == null) return Stream.value(false);
-  return db.providersDao.watchAll().asyncMap((_) => hasUsableChatModel(db));
+  return ChatModelAvailability(db).watch().map((choices) => choices.isNotEmpty);
 });
 
 /// kb 模块任务注册桥：watch 即把 kb_embed 处理器注册进全局 TaskRunner，
@@ -54,9 +55,9 @@ final Provider<void> kbQueueBridgeProvider = Provider<void>((ref) {
       final entryId = (context.payload['entryId'] as num?)?.toInt();
       final model = context.payload['model'] as String? ?? '';
       if (entryId == null) return;
-      await ref
-          .read(kbVectorTaskServiceProvider)
-          .processEntry(entryId: entryId, model: model);
+      final service = ref.read(kbVectorTaskServiceProvider);
+      context.usageRecordedExternally = service.gateway is LlmClientKbAiGateway;
+      await service.processEntry(entryId: entryId, model: model);
     });
   } on ProviderException {
     // 数据库未注入（纯 UI 冒烟）：跳过任务注册。
@@ -157,9 +158,7 @@ final Provider<KbVectorTaskService> kbVectorTaskServiceProvider =
       // 处理器注册由各调用点显式 ref.read(kbQueueBridgeProvider) 触发。
       final db = ref.watch(kbDbProvider);
       if (db == null) throw StateError('数据库未初始化');
-      final gateway = (ref.watch(kbAiAvailableProvider).value ?? false)
-          ? ref.watch(kbAiGatewayProvider)
-          : null;
+      final gateway = ref.watch(kbAiGatewayProvider);
       return KbVectorTaskService(db, gateway: gateway);
     });
 

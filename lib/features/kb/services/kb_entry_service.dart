@@ -58,31 +58,38 @@ class KbEntryService {
     final ids = <int>[];
     await _db.transaction(() async {
       for (final input in inputs) {
-        final category = input.categoryPath.trim().isEmpty
-            ? '未分类'
-            : input.categoryPath.trim();
+        final name = input.entryName.trim();
+        if (name.isEmpty) throw const FormatException('条目名称不能为空');
+        if (idsByName.containsKey(name)) {
+          throw FormatException('条目名重复：$name');
+        }
+        await _checkNameAvailable(name);
+        final category = _normalizeCategory(input.categoryPath);
         await _db.kbCategoriesDao.ensurePath(category);
         final id = await _db.kbEntriesDao.add(
           KbEntriesCompanion.insert(
-            entryName: input.entryName.trim(),
+            entryName: name,
             categoryPath: category,
             tags: Value(jsonEncode(input.tags)),
             summary: Value(input.summary),
             contentMd: Value(input.contentMd),
             extra: Value(jsonEncode(input.extra)),
-            related: Value(jsonEncode(input.related)),
+            related: Value(jsonEncode(_normalizeRelated(input.related, name))),
             source: input.source == null
                 ? const Value.absent()
                 : Value(input.source),
             credibility: Value(input.credibility),
           ),
         );
-        idsByName[input.entryName.trim()] = id;
+        idsByName[name] = id;
         ids.add(id);
       }
       for (final input in inputs) {
         final id = idsByName[input.entryName.trim()]!;
-        for (final name in input.related) {
+        for (final name in _normalizeRelated(
+          input.related,
+          input.entryName.trim(),
+        )) {
           final otherId =
               idsByName[name] ?? (await _db.kbEntriesDao.byName(name))?.id;
           if (otherId == null || otherId == id) {
@@ -96,6 +103,7 @@ class KbEntryService {
             relatedEntryId: otherId,
           );
         }
+        await _linkIncoming(id, input.entryName.trim());
       }
     });
     return KbEntrySaveReport(entryIds: ids, pendingRelated: pending);
@@ -109,12 +117,29 @@ class KbEntryService {
   }) async {
     final pending = <String>[];
     await _db.transaction(() async {
-      await _db.kbCategoriesDao.ensurePath(row.categoryPath);
+      final previous = await _db.kbEntriesDao.byId(row.id);
+      if (previous == null) throw StateError('条目不存在：${row.id}');
+      final name = row.entryName.trim();
+      if (name.isEmpty) throw const FormatException('条目名称不能为空');
+      await _checkNameAvailable(name, exceptId: row.id);
+      final category = _normalizeCategory(row.categoryPath);
+      final names = _normalizeRelated(related, name);
+      await _db.kbCategoriesDao.ensurePath(category);
       await _db.kbEntriesDao.updateRow(
-        row.copyWith(related: jsonEncode(related), updatedAt: DateTime.now()),
+        row.copyWith(
+          entryName: name,
+          categoryPath: category,
+          related: jsonEncode(names),
+          updatedAt: DateTime.now(),
+        ),
       );
+      if (previous.entryName != name ||
+          previous.summary != row.summary ||
+          previous.contentMd != row.contentMd) {
+        await _db.embeddingsDao.removeForEntry(row.id);
+      }
       await _db.kbRelationsDao.removeAllForEntry(row.id);
-      for (final name in related) {
+      for (final name in names) {
         final other = await _db.kbEntriesDao.byName(name);
         if (other == null || other.id == row.id) {
           if (other == null) pending.add(name);
@@ -125,9 +150,75 @@ class KbEntryService {
           relatedEntryId: other.id,
         );
       }
+      await _linkIncoming(row.id, name, previousName: previous.entryName);
     });
     return pending;
   }
+
+  /// References belong to the declaring entry; editing their target must
+  /// preserve them, and renaming the target must update their displayed names.
+  Future<void> _linkIncoming(
+    int id,
+    String name, {
+    String? previousName,
+  }) async {
+    final query = _db.select(_db.kbEntries)
+      ..where(
+        (t) =>
+            t.id.equals(id).not() &
+            (t.related.contains(jsonEncode(name)) |
+                t.related.contains(jsonEncode(previousName ?? name))),
+      );
+    for (final other in await query.get()) {
+      final references = decodeStringList(other.related);
+      if (!references.contains(name) &&
+          !references.contains(previousName ?? name)) {
+        continue;
+      }
+      if (previousName != null &&
+          previousName != name &&
+          references.contains(previousName)) {
+        await _db.kbEntriesDao.updateRow(
+          other.copyWith(
+            related: jsonEncode(
+              _normalizeRelated([
+                for (final reference in references)
+                  reference == previousName ? name : reference,
+              ], other.entryName),
+            ),
+            updatedAt: DateTime.now(),
+          ),
+        );
+      }
+      await _db.kbRelationsDao.linkPair(entryId: id, relatedEntryId: other.id);
+    }
+  }
+
+  Future<void> _checkNameAvailable(String name, {int? exceptId}) async {
+    final query = _db.select(_db.kbEntries)
+      ..where((t) => t.entryName.equals(name));
+    if (exceptId != null) query.where((t) => t.id.equals(exceptId).not());
+    query.limit(1);
+    if (await query.getSingleOrNull() != null) {
+      throw FormatException('条目名已存在：$name');
+    }
+  }
+
+  static String _normalizeCategory(String path) {
+    final normalized = path
+        .split('/')
+        .map((part) => part.trim())
+        .where((part) => part.isNotEmpty)
+        .join('/');
+    return normalized.isEmpty ? '未分类' : normalized;
+  }
+
+  static List<String> _normalizeRelated(List<String> names, String entryName) =>
+      names
+          .map((name) => name.trim())
+          .where((name) => name.isNotEmpty && name != entryName)
+          .toSet()
+          .toList();
 
   /// 删除条目：连带清理 relations 与 embeddings（docs/02 D4）；FTS 由删除触发器同步。
   Future<void> deleteEntry(int entryId) {

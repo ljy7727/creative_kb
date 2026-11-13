@@ -34,6 +34,59 @@ void main() {
     await db.close();
   });
 
+  test('分类过滤在 FTS 限额前执行，并正确转义分类中的通配符', () async {
+    for (var i = 0; i < 35; i++) {
+      await db.kbEntriesDao.add(
+        KbEntriesCompanion.insert(entryName: '护山大阵$i', categoryPath: '设定X/宗门'),
+      );
+    }
+    await db.kbEntriesDao.add(
+      KbEntriesCompanion.insert(entryName: '护山大阵目标', categoryPath: '设定_/宗门'),
+    );
+    final result = await service.search('护山大阵', categoryPath: '设定_');
+    expect(result.hits.map((hit) => hit.entry.entryName), ['护山大阵目标']);
+  });
+
+  test('长词与短词共同过滤后再限额，晚入库的符合项仍可检索', () async {
+    for (var i = 0; i < 35; i++) {
+      await db.kbEntriesDao.add(
+        KbEntriesCompanion.insert(entryName: '护山大阵$i', categoryPath: '测试'),
+      );
+    }
+    await db.kbEntriesDao.add(
+      KbEntriesCompanion.insert(entryName: '护山大阵特殊目标', categoryPath: '测试'),
+    );
+    final result = await service.search('护山大阵 特殊');
+    expect(result.hits.map((hit) => hit.entry.entryName), ['护山大阵特殊目标']);
+  });
+
+  test('短词 LIKE 查询将百分号视为字面内容', () async {
+    await db.kbEntriesDao.add(
+      KbEntriesCompanion.insert(entryName: '100%完成', categoryPath: '测试'),
+    );
+    final result = await service.search('%');
+    expect(result.hits.map((hit) => hit.entry.entryName), ['100%完成']);
+  });
+
+  test('语义分类限制在合并截断前执行', () async {
+    final rows = await db.kbEntriesDao.getAll();
+    for (final entry in rows) {
+      await db.embeddingsDao.upsert(
+        entryId: entry.id,
+        model: 'test',
+        dim: 2,
+        vector: VectorCodec.encodeFloat32Le([1, 0]),
+      );
+    }
+    final result = await service.search(
+      '不匹配的词',
+      categoryPath: '历史设定',
+      limit: 1,
+      semantic: HybridEmbedding(model: 'test', embed: (_) async => [1, 0]),
+    );
+    expect(result.hits.single.entry.entryName, '户部尚书');
+  });
+
   group('KbFtsQueryBuilder（trigram ≥3 字符约定）', () {
     test('长词进 MATCH 并做双引号转义，短词进 LIKE 后过滤', () {
       final plan = KbFtsQueryBuilder.build('宗门 护山"阵');

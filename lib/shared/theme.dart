@@ -11,17 +11,28 @@ abstract final class AppTheme {
   static ThemeData dark() => _build(Brightness.dark);
 
   static ThemeData _build(Brightness brightness) {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: seed,
-      brightness: brightness,
-    );
     final isDark = brightness == Brightness.dark;
-    final base = ThemeData(colorScheme: scheme, useMaterial3: true);
+    final scheme = ColorScheme.fromSeed(seedColor: seed, brightness: brightness)
+        .copyWith(
+          surface: isDark ? const Color(0xFF172321) : const Color(0xFFFFFEFA),
+          surfaceContainerLowest: isDark
+              ? const Color(0xFF101A19)
+              : const Color(0xFFF7F6F0),
+          outlineVariant: isDark
+              ? const Color(0xFF344743)
+              : const Color(0xFFDFE5DD),
+        );
+    final base = ThemeData(
+      colorScheme: scheme,
+      useMaterial3: true,
+      fontFamily: 'Microsoft YaHei',
+      fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif'],
+    );
     final text = base.textTheme;
     final textTheme = text.copyWith(
       headlineSmall: text.headlineSmall?.copyWith(
-        fontWeight: FontWeight.w600,
-        letterSpacing: -0.2,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.6,
       ),
       titleLarge: text.titleLarge?.copyWith(
         fontWeight: FontWeight.w600,
@@ -66,9 +77,7 @@ abstract final class AppTheme {
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
         centerTitle: false,
-        titleTextStyle: textTheme.titleLarge?.copyWith(
-          color: scheme.onSurface,
-        ),
+        titleTextStyle: textTheme.titleLarge?.copyWith(color: scheme.onSurface),
       ),
       listTileTheme: ListTileThemeData(
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -129,9 +138,7 @@ abstract final class AppTheme {
         ),
       ),
       chipTheme: ChipThemeData(
-        shape: StadiumBorder(
-          side: BorderSide(color: scheme.outlineVariant),
-        ),
+        shape: StadiumBorder(side: BorderSide(color: scheme.outlineVariant)),
         backgroundColor: scheme.surfaceContainerLow,
         labelStyle: textTheme.labelMedium?.copyWith(
           color: scheme.onSurfaceVariant,
@@ -142,9 +149,7 @@ abstract final class AppTheme {
         backgroundColor: scheme.surfaceContainerLow,
         surfaceTintColor: Colors.transparent,
         elevation: 3,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
@@ -152,9 +157,7 @@ abstract final class AppTheme {
         contentTextStyle: textTheme.bodyMedium?.copyWith(
           color: scheme.onInverseSurface,
         ),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
       navigationRailTheme: NavigationRailThemeData(
         backgroundColor: scheme.surfaceContainerLowest,
@@ -187,9 +190,7 @@ abstract final class AppTheme {
           scheme.onSurfaceVariant.withValues(alpha: 0.35),
         ),
       ),
-      progressIndicatorTheme: ProgressIndicatorThemeData(
-        color: scheme.primary,
-      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(color: scheme.primary),
       tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(
           color: scheme.inverseSurface,

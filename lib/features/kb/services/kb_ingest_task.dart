@@ -4,7 +4,7 @@ import 'package:drift/drift.dart';
 
 import '../../../core/db/app_setting_keys.dart';
 import '../../../core/db/database.dart';
-import '../../../core/seed/price_table.dart';
+import '../../../core/tasks/cost_estimator.dart';
 import '../models/kb_ingest_models.dart';
 import '../models/kb_schema.dart';
 import 'kb_ai_gateway.dart';
@@ -107,7 +107,8 @@ class KbIngestTask {
     // 单次上限以 max_tokens 封顶；minMaxTokens 抬底（AI 搜集素材量大，
     // 低档位的 2048/4096 会把 JSON 输出截断成非法格式）。
     var maxTokens = intensity.maxTokens;
-    if (minMaxTokens != null && (maxTokens == null || maxTokens < minMaxTokens)) {
+    if (minMaxTokens != null &&
+        (maxTokens == null || maxTokens < minMaxTokens)) {
       maxTokens = minMaxTokens;
     }
     final singleMax = int.tryParse(
@@ -148,9 +149,11 @@ class KbIngestTask {
     var inputTokens = 0;
     var outputTokens = 0;
     String? lastError;
+    var attempts = 0;
     const maxAttempts = 3; // 首次 + 重试 ≤2
 
     for (var attempt = 1; attempt <= maxAttempts; attempt++) {
+      attempts = attempt;
       final KbAiCompletion completion;
       try {
         completion = await gateway.complete(
@@ -201,7 +204,7 @@ class KbIngestTask {
               '你上一次的输出未通过校验，错误：\n'
               '${e.issues.map((s) => '- $s').join('\n')}\n'
               '${truncated ? '你的输出疑似被长度限制截断了。请大幅压缩：cleaned 只写要点汇总（不要保留全文），'
-                  'contentMd 只保留关键信息，然后重新输出。\n' : ''}'
+                        'contentMd 只保留关键信息，然后重新输出。\n' : ''}'
               '请修正后重新输出，仍然只输出 JSON 对象。';
         }
       }
@@ -224,12 +227,13 @@ class KbIngestTask {
     );
     var userError = lastError;
     if (userError != null && userError.contains('不是合法 JSON')) {
-      userError = '$userError（输出可能过长被截断：可到「设置 → 用量」调大单次上限，'
+      userError =
+          '$userError（输出可能过长被截断：可到「设置 → 用量」调大单次上限，'
           '或换更简短的资料重试）';
     }
     return KbIngestOutcome(
       error: userError,
-      attempts: maxAttempts,
+      attempts: attempts,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
     );
@@ -301,9 +305,9 @@ $namesDesc''';
     required int durationMs,
     required UsageStatus status,
     String? error,
-  }) {
+  }) async {
     final cost = status == UsageStatus.ok && model != '-'
-        ? PriceTable.estimateCost(
+        ? await CostEstimator(_db).estimate(
             modelId: model,
             inputTokens: inputTokens,
             outputTokens: outputTokens,

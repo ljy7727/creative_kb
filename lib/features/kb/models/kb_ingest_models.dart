@@ -87,10 +87,10 @@ abstract final class KbIngestParser {
     }
 
     final cleaned = _asString(decoded['cleaned']) ?? '';
-    if (cleaned.isEmpty) issues.add('缺少 cleaned（清洗后正文）');
-    var proposedCategory = _asString(decoded['proposedCategory']) ?? '';
+    if (cleaned.trim().isEmpty) issues.add('缺少 cleaned（清洗后正文）');
+    var proposedCategory = _asString(decoded['proposedCategory'])?.trim() ?? '';
     if (proposedCategory.isEmpty) proposedCategory = '未分类';
-    var proposedSchemaId = _asString(decoded['proposedSchemaId']) ?? '';
+    var proposedSchemaId = _asString(decoded['proposedSchemaId'])?.trim() ?? '';
     if (proposedSchemaId.isEmpty) proposedSchemaId = 'general';
 
     final entriesRaw = decoded['entries'];
@@ -106,13 +106,32 @@ abstract final class KbIngestParser {
         issues.add('entries[$i] 必须是对象');
         continue;
       }
-      final name = _asString(item['entryName']) ?? '';
+      final name = _asString(item['entryName'])?.trim() ?? '';
       if (name.isEmpty) {
         issues.add('entries[$i] 缺少 entryName');
         continue;
       }
-      var category =
-          _asString(item['categoryPath']) ?? _asString(item['category']);
+      final category =
+          (_asString(item['categoryPath']) ?? _asString(item['category']))
+              ?.trim();
+      for (final key in [
+        'summary',
+        'contentMd',
+        'categoryPath',
+        'category',
+        'credibility',
+      ]) {
+        if (item[key] != null && item[key] is! String) {
+          issues.add('entries[$i].$key 必须是字符串');
+        }
+      }
+      for (final key in ['tags', 'relatedEntries', 'related']) {
+        final value = item[key];
+        if (value != null &&
+            (value is! List || value.any((item) => item is! String))) {
+          issues.add('entries[$i].$key 必须是字符串数组');
+        }
+      }
       final extra = <String, Object?>{};
       item.forEach((key, value) {
         if (!_knownEntryKeys.contains(key)) extra[key] = value;
@@ -160,8 +179,7 @@ abstract final class KbIngestParser {
     }
   }
 
-  static String? _asString(Object? value) =>
-      value == null ? null : (value is String ? value : '$value');
+  static String? _asString(Object? value) => value is String ? value : null;
 
   static List<String> _asStringList(Object? value) {
     if (value is! List) return const [];

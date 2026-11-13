@@ -16,6 +16,7 @@ import '../../../core/llm/llm_client.dart' show LlmException;
 import '../../../core/llm/providers.dart';
 import '../../../core/update/update_checker.dart';
 import '../../../core/update/update_dialog.dart';
+import '../../../shared/workspace_header.dart';
 import '../../kb/models/kb_schema.dart';
 import '../../kb/services/kb_embedding_config.dart';
 import '../../kb/services/kb_providers.dart'
@@ -23,6 +24,7 @@ import '../../kb/services/kb_providers.dart'
 import '../../kb/services/schema_registry.dart';
 import '../providers/settings_providers.dart';
 import '../services/backup_service.dart';
+import 'model_prices_section.dart';
 
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
@@ -31,27 +33,40 @@ class SettingsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final db = ref.watch(settingsDbProvider);
     return Scaffold(
-      appBar: AppBar(title: const Text('设置')),
       body: db == null
           ? const Center(child: Text('数据库未初始化，请从应用主入口启动后再配置。'))
-          : ListView(
-              padding: const EdgeInsets.all(16),
-              children: const [
-                _ProvidersGroup(),
-                SizedBox(height: 16),
-                _EmbeddingGroup(),
-                SizedBox(height: 16),
-                _IntensityGroup(),
-                SizedBox(height: 16),
-                _QuotaGroup(),
-                SizedBox(height: 16),
-                _SchemaGroup(),
-                SizedBox(height: 16),
-                _UpdateGroup(),
-                SizedBox(height: 16),
-                _DataGroup(),
-                SizedBox(height: 32),
-              ],
+          : Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1040),
+                child: ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: const [
+                    WorkspaceHeader(
+                      title: '设置',
+                      subtitle: '连接 AI，管理创作方式，也照顾好你的本地数据。',
+                      icon: Icons.tune_rounded,
+                    ),
+                    _AppearanceGroup(),
+                    SizedBox(height: 16),
+                    _ProvidersGroup(),
+                    SizedBox(height: 16),
+                    _EmbeddingGroup(),
+                    SizedBox(height: 16),
+                    _IntensityGroup(),
+                    SizedBox(height: 16),
+                    _QuotaGroup(),
+                    SizedBox(height: 16),
+                    ModelPricesSection(),
+                    SizedBox(height: 16),
+                    _SchemaGroup(),
+                    SizedBox(height: 16),
+                    _UpdateGroup(),
+                    SizedBox(height: 16),
+                    _DataGroup(),
+                    SizedBox(height: 32),
+                  ],
+                ),
+              ),
             ),
     );
   }
@@ -108,6 +123,57 @@ Future<void> _pasteKey(TextEditingController controller) async {
   controller
     ..text = text
     ..selection = TextSelection.collapsed(offset: text.length);
+}
+
+// ---------------------------------------------------------------------------
+// 外观：浅色 / 深色 / 跟随系统（即时生效并持久化）
+// ---------------------------------------------------------------------------
+
+class _AppearanceGroup extends ConsumerWidget {
+  const _AppearanceGroup();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final mode = ref.watch(themeModeProvider).value ?? ThemeMode.system;
+    return _Section(
+      title: '外观',
+      subtitle: '主题即时生效；按 Ctrl+K 可在任意页面全局搜索。',
+      children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: SegmentedButton<ThemeMode>(
+            key: const ValueKey('theme-mode-selector'),
+            segments: const [
+              ButtonSegment(
+                value: ThemeMode.system,
+                icon: Icon(Icons.brightness_auto_outlined),
+                label: Text('跟随系统'),
+              ),
+              ButtonSegment(
+                value: ThemeMode.light,
+                icon: Icon(Icons.light_mode_outlined),
+                label: Text('浅色'),
+              ),
+              ButtonSegment(
+                value: ThemeMode.dark,
+                icon: Icon(Icons.dark_mode_outlined),
+                label: Text('深色'),
+              ),
+            ],
+            selected: {mode},
+            onSelectionChanged: (selection) async {
+              final db = ref.read(settingsDbProvider);
+              if (db == null) return;
+              await db.appSettingsDao.set(
+                AppSettingKeys.themeMode,
+                selection.first.name,
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1066,10 +1132,7 @@ class _UpdateGroupState extends ConsumerState<_UpdateGroup> {
           '发布仓库已内置，无需配置。',
       children: [
         if (version != null)
-          Text(
-            '当前版本 $version',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
+          Text('当前版本 $version', style: Theme.of(context).textTheme.bodySmall),
         Row(
           children: [
             Expanded(
@@ -1194,7 +1257,7 @@ class _DataGroupState extends ConsumerState<_DataGroup> {
     return _Section(
       title: '数据导出 / 导入',
       subtitle:
-          '导出 = SQLite 数据库 + schemas 目录 + 版本清单的 zip；'
+          '导出 = SQLite 数据库 + Markdown 文档 + schemas + 备忘录图片 + 版本清单的 zip；'
           '导入前会自动备份当前数据，导入后重启应用生效。',
       children: [
         Wrap(

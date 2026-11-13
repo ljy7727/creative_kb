@@ -166,8 +166,12 @@ class KbSchema {
       if (missing) continue;
       switch (field.type) {
         case KbSchemaFieldType.number:
-          if (value is! num &&
-              (value is! String || num.tryParse(value) == null)) {
+          final number = value is num
+              ? value
+              : value is String
+              ? num.tryParse(value)
+              : null;
+          if (number == null || !number.isFinite) {
             issues.add('字段「${field.label}」需要数字');
           }
           break;

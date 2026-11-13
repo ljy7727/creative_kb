@@ -121,6 +121,13 @@ class CategoryTreeView extends StatelessWidget {
           selectedPath != null && inCategorySubtree(selectedPath!, node.path),
       title: title,
       children: [
+        ListTile(
+          dense: true,
+          selected: selected,
+          title: Text('全部${node.label}'),
+          trailing: Text('$count', style: theme.textTheme.labelSmall),
+          onTap: onSelect == null ? null : () => onSelect!(node.path),
+        ),
         CategoryTreeView(
           nodes: node.children,
           directCounts: directCounts,

@@ -5,7 +5,7 @@ import 'package:drift/drift.dart';
 
 import '../db/app_setting_keys.dart';
 import '../db/database.dart';
-import '../seed/price_table.dart';
+import 'cost_estimator.dart';
 
 /// handler 单次（或单次调用中分段）上报的用量。
 class UsageReport {
@@ -137,7 +137,7 @@ class UsageLedger {
     required int durationMs,
     required UsageStatus status,
     String? error,
-  }) {
+  }) async {
     return _db.usageLogDao.add(
       UsageLogsCompanion.insert(
         module: module,
@@ -148,7 +148,7 @@ class UsageLedger {
         inputTokens: Value(inputTokens),
         outputTokens: Value(outputTokens),
         costEstimate: Value(
-          PriceTable.estimateCost(
+          await CostEstimator(_db).estimate(
             modelId: model,
             inputTokens: inputTokens,
             outputTokens: outputTokens,

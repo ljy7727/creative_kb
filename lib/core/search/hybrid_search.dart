@@ -97,6 +97,7 @@ class HybridSearchService {
   Future<HybridSearchResult> search(
     String query, {
     HybridEmbedding? semantic,
+    String? categoryPath,
     int limit = 30,
   }) async {
     final trimmed = query.trim();
@@ -109,30 +110,23 @@ class HybridSearchService {
     final ftsRaw = <int, double>{};
     var candidates = <KbEntry>[];
     if (plan.matchQuery != null) {
-      final scored = await _matchFts(plan.matchQuery!, limit: limit);
+      final scored = await _matchFts(
+        plan.matchQuery!,
+        limit: limit,
+        categoryPath: categoryPath,
+        shortTokens: plan.likeTokens,
+      );
       ftsRaw.addEntries([for (final e in scored) MapEntry(e.$1.id, e.$2)]);
       candidates = [for (final e in scored) e.$1];
     } else if (plan.likeTokens.isNotEmpty) {
-      candidates = await _likeScan(plan.likeTokens, limit: limit);
+      candidates = await _likeScan(
+        plan.likeTokens,
+        limit: limit,
+        categoryPath: categoryPath,
+      );
       for (final entry in candidates) {
         ftsRaw[entry.id] = -1.0; // 均匀占位分：归一后全为 1
       }
-    }
-    // 短词后过滤（长词命中里再按短词包含筛选）。
-    if (plan.matchQuery != null && plan.likeTokens.isNotEmpty) {
-      final kept = candidates
-          .where(
-            (e) => plan.likeTokens.every(
-              (t) =>
-                  e.entryName.contains(t) ||
-                  e.summary.contains(t) ||
-                  e.contentMd.contains(t),
-            ),
-          )
-          .toList();
-      final keptIds = kept.map((e) => e.id).toSet();
-      ftsRaw.removeWhere((id, _) => !keptIds.contains(id));
-      candidates = kept;
     }
 
     // 2) 语义侧：查询向量化后与库内向量余弦（未配置/失败降级）。
@@ -175,6 +169,15 @@ class HybridSearchService {
       )..where((t) => t.id.isIn(missingIds))).get();
       entries.addEntries([for (final e in rows) MapEntry(e.id, e)]);
     }
+    if (categoryPath != null) {
+      entries.removeWhere(
+        (_, entry) =>
+            entry.categoryPath != categoryPath &&
+            !entry.categoryPath.startsWith('$categoryPath/'),
+      );
+      ftsRaw.removeWhere((id, _) => !entries.containsKey(id));
+      cosine.removeWhere((id, _) => !entries.containsKey(id));
+    }
     final hits = mergeScores(
       ftsRaw: ftsRaw,
       cosine: cosine,
@@ -191,13 +194,37 @@ class HybridSearchService {
   Future<List<(KbEntry, double)>> _matchFts(
     String matchQuery, {
     required int limit,
+    String? categoryPath,
+    List<String> shortTokens = const [],
   }) async {
+    final filters = StringBuffer();
+    final variables = <Variable>[Variable.withString(matchQuery)];
+    if (categoryPath != null) {
+      filters.write(
+        " AND (e.category_path = ? OR e.category_path LIKE ? ESCAPE '\\')",
+      );
+      variables.addAll([
+        Variable.withString(categoryPath),
+        Variable.withString('${_escapeLike(categoryPath)}/%'),
+      ]);
+    }
+    for (final token in shortTokens) {
+      filters.write(
+        " AND (e.entry_name LIKE ? ESCAPE '\\'"
+        " OR e.summary LIKE ? ESCAPE '\\'"
+        " OR e.content_md LIKE ? ESCAPE '\\')",
+      );
+      variables.addAll(
+        List.generate(3, (_) => Variable.withString('%${_escapeLike(token)}%')),
+      );
+    }
+    variables.add(Variable.withInt(limit));
     final rows = await _db
         .customSelect(
           'SELECT e.id AS e_id, ${KbFts.bm25Weighted} AS score '
           'FROM kb_fts JOIN kb_entries AS e ON e.id = kb_fts.rowid '
-          'WHERE kb_fts MATCH ? ORDER BY score LIMIT ?',
-          variables: [Variable.withString(matchQuery), Variable.withInt(limit)],
+          'WHERE kb_fts MATCH ? $filters ORDER BY score LIMIT ?',
+          variables: variables,
           readsFrom: {_db.kbEntries},
         )
         .get();
@@ -217,15 +244,25 @@ class HybridSearchService {
   Future<List<KbEntry>> _likeScan(
     List<String> tokens, {
     required int limit,
+    String? categoryPath,
   }) async {
     Expression<bool> conditions(KbEntries t) {
       Expression<bool> single(String token) =>
-          t.entryName.like('%$token%') |
-          t.summary.like('%$token%') |
-          t.contentMd.like('%$token%');
+          t.entryName.like('%${_escapeLike(token)}%', escapeChar: '\\') |
+          t.summary.like('%${_escapeLike(token)}%', escapeChar: '\\') |
+          t.contentMd.like('%${_escapeLike(token)}%', escapeChar: '\\');
       Expression<bool>? combined;
       for (final token in tokens) {
         combined = combined == null ? single(token) : combined & single(token);
+      }
+      if (categoryPath != null) {
+        combined =
+            combined! &
+            (t.categoryPath.equals(categoryPath) |
+                t.categoryPath.like(
+                  '${_escapeLike(categoryPath)}/%',
+                  escapeChar: '\\',
+                ));
       }
       return combined!;
     }
@@ -235,6 +272,11 @@ class HybridSearchService {
           ..limit(limit))
         .get();
   }
+
+  static String _escapeLike(String value) => value
+      .replaceAll('\\', '\\\\')
+      .replaceAll('%', '\\%')
+      .replaceAll('_', '\\_');
 
   /// 纯函数合并：FTS min-max 归一 + 余弦，score = 0.6*fts归一 + 0.6*cos（docs/02 D4）。
   /// 便于对已知输入做手算断言。

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/db/database.dart';
 import '../../../core/router.dart';
 import '../../../shared/empty_state.dart';
+import '../../../shared/workspace_header.dart';
 import '../models/prompt_models.dart';
 import '../providers/prompts_providers.dart';
 import '../services/prompt_templates.dart';
@@ -125,10 +126,21 @@ class _PromptsPageState extends ConsumerState<PromptsPage> {
         ref.watch(promptCategoriesProvider).value ?? const <String>[];
 
     return Scaffold(
-      appBar: AppBar(title: const Text('提示词')),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          WorkspaceHeader(
+            title: '提示词',
+            subtitle: '把有效的表达，沉淀成可以反复使用的创作工具。',
+            icon: Icons.auto_awesome_outlined,
+            actions: [
+              FilledButton.icon(
+                onPressed: _showCreateMenu,
+                icon: const Icon(Icons.add),
+                label: const Text('新建'),
+              ),
+            ],
+          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
             child: TextField(
@@ -166,28 +178,33 @@ class _PromptsPageState extends ConsumerState<PromptsPage> {
             ),
           ),
           if (categories.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  ChoiceChip(
-                    label: const Text('全部分类'),
-                    selected: filter.category == null,
-                    onSelected: (_) => ref
-                        .read(promptFilterProvider.notifier)
-                        .setCategory(null),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 100),
+              child: SingleChildScrollView(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('全部分类'),
+                        selected: filter.category == null,
+                        onSelected: (_) => ref
+                            .read(promptFilterProvider.notifier)
+                            .setCategory(null),
+                      ),
+                      for (final category in categories)
+                        ChoiceChip(
+                          label: Text(category),
+                          selected: filter.category == category,
+                          onSelected: (selected) => ref
+                              .read(promptFilterProvider.notifier)
+                              .setCategory(selected ? category : null),
+                        ),
+                    ],
                   ),
-                  for (final category in categories)
-                    ChoiceChip(
-                      label: Text(category),
-                      selected: filter.category == category,
-                      onSelected: (selected) => ref
-                          .read(promptFilterProvider.notifier)
-                          .setCategory(selected ? category : null),
-                    ),
-                ],
+                ),
               ),
             ),
           const SizedBox(height: 8),
@@ -198,14 +215,32 @@ class _PromptsPageState extends ConsumerState<PromptsPage> {
               error: (error, _) => Center(child: Text('加载失败：$error')),
               data: (prompts) {
                 if (prompts.isEmpty) {
-                  return const EmptyState(
+                  final filtered =
+                      filter.keyword.isNotEmpty ||
+                      filter.type != null ||
+                      filter.category != null;
+                  return EmptyState(
                     icon: Icons.auto_awesome_outlined,
-                    title: '还没有提示词',
-                    hint: '点击右下角「新建」：从模板开始，或用灵感碎片让 AI 生成 3 个风格版本。',
+                    title: filtered ? '没有匹配的提示词' : '还没有提示词',
+                    hint: filtered
+                        ? '更换关键词，或清除类型与分类筛选。'
+                        : '从模板开始，或用灵感碎片生成 3 个风格版本。',
+                    actionLabel: filtered ? '清除筛选' : '从模板新建',
+                    onAction: filtered
+                        ? () {
+                            _searchController.clear();
+                            final notifier = ref.read(
+                              promptFilterProvider.notifier,
+                            );
+                            notifier.setKeyword('');
+                            notifier.setType(null);
+                            notifier.setCategory(null);
+                          }
+                        : _showCreateDialog,
                   );
                 }
                 return ListView.builder(
-                  padding: const EdgeInsets.only(bottom: 88),
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                   itemCount: prompts.length,
                   itemBuilder: (context, index) {
                     final prompt = prompts[index];
@@ -220,11 +255,6 @@ class _PromptsPageState extends ConsumerState<PromptsPage> {
             ),
           ),
         ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _showCreateMenu,
-        icon: const Icon(Icons.add),
-        label: const Text('新建'),
       ),
     );
   }
@@ -248,58 +278,60 @@ class _PromptTile extends StatelessWidget {
     final category = (prompt.category == null || prompt.category!.isEmpty)
         ? '未分类'
         : prompt.category!;
-    return Column(
-      children: [
-        InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        prompt.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${prompt.type.label} · $category · $variableCount 个变量',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        children: [
+          InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          prompt.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleMedium,
                         ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        prompt.body,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall,
-                      ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${prompt.type.label} · $category · $variableCount 个变量',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          prompt.body,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  PopupMenuButton<String>(
+                    tooltip: '更多操作',
+                    onSelected: (action) {
+                      if (action == 'delete') onDelete();
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'delete', child: Text('删除')),
                     ],
                   ),
-                ),
-                const SizedBox(width: 8),
-                PopupMenuButton<String>(
-                  tooltip: '更多操作',
-                  onSelected: (action) {
-                    if (action == 'delete') onDelete();
-                  },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 'delete', child: Text('删除')),
-                  ],
-                ),
-              ],
+                ],
+              ),
             ),
           ),
-        ),
-        const Divider(height: 1),
-      ],
+        ],
+      ),
     );
   }
 }

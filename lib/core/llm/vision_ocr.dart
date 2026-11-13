@@ -8,7 +8,7 @@ import 'package:drift/drift.dart';
 
 import '../db/app_setting_keys.dart';
 import '../db/database.dart';
-import '../seed/price_table.dart';
+import '../tasks/cost_estimator.dart';
 import '../storage/secure_keys.dart';
 
 /// OCR 失败（面向用户的提示）。
@@ -40,32 +40,29 @@ class VisionOcrResult {
 
 /// 视觉模型识别服务。
 class VisionOcrService {
-  VisionOcrService(
-    this._db, {
-    Dio? dio,
-    SecureKeys? secureKeys,
-  }) : _dio =
-           dio ??
-           Dio(
-             BaseOptions(
-               connectTimeout: const Duration(seconds: 20),
-               receiveTimeout: const Duration(seconds: 120),
-               validateStatus: (code) => code != null && code < 500,
-             ),
-           ),
-       _secureKeys = secureKeys ?? SecureKeys();
+  VisionOcrService(this._db, {Dio? dio, SecureKeys? secureKeys})
+    : _dio =
+          dio ??
+          Dio(
+            BaseOptions(
+              connectTimeout: const Duration(seconds: 20),
+              receiveTimeout: const Duration(seconds: 120),
+              validateStatus: (code) => code != null && code < 500,
+            ),
+          ),
+      _secureKeys = secureKeys ?? SecureKeys();
 
   final AppDatabase _db;
   final Dio _dio;
   final SecureKeys _secureKeys;
 
   /// 视觉模型识别（modelId 含 vl/vision/4v/omni，或模型 tags 含 vision）。
-  static bool looksVisionModel({required String modelId, required String tagsJson}) {
+  static bool looksVisionModel({
+    required String modelId,
+    required String tagsJson,
+  }) {
     if (tagsJson.contains('vision')) return true;
-    return RegExp(
-      r'vl|vision|4v|omni',
-      caseSensitive: false,
-    ).hasMatch(modelId);
+    return RegExp(r'vl|vision|4v|omni', caseSensitive: false).hasMatch(modelId);
   }
 
   Future<VisionOcrResult> recognize(
@@ -83,20 +80,30 @@ class VisionOcrService {
     }
     final apiKey = await _secureKeys.read(picked.$1.keyRef!);
     if (apiKey == null || apiKey.isEmpty) {
-      throw VisionOcrException(
-        '未找到厂商「${picked.$1.name}」的 API Key，请到设置中重新保存',
-      );
+      throw VisionOcrException('未找到厂商「${picked.$1.name}」的 API Key，请到设置中重新保存');
     }
 
     // 额度防护（与其它 AI 任务同语义）。
     final settings = await _db.appSettingsDao.getAll();
-    final dailyMax = int.tryParse(settings[AppSettingKeys.dailyMaxTokens] ?? '');
+    final dailyMax = int.tryParse(
+      settings[AppSettingKeys.dailyMaxTokens] ?? '',
+    );
     if (dailyMax != null && dailyMax > 0) {
       final today = await _db.usageLogDao.todayTokens();
       if (today >= dailyMax) {
-        throw VisionOcrException(
+        final error = VisionOcrException(
           '今日 token 额度已用尽（已用 $today / 上限 $dailyMax），可在设置中调整限额',
         );
+        await _logUsage(
+          providerName: picked.$1.name,
+          model: picked.$2.modelId,
+          inputTokens: 0,
+          outputTokens: 0,
+          durationMs: 0,
+          status: UsageStatus.blocked,
+          error: error.message,
+        );
+        throw error;
       }
     }
     var maxTokens = 4096;
@@ -122,7 +129,8 @@ class VisionOcrService {
               'content': [
                 {
                   'type': 'text',
-                  'text': '识别图片中的全部文字，保持原有段落与顺序，'
+                  'text':
+                      '识别图片中的全部文字，保持原有段落与顺序，'
                       '只输出识别到的文字，不要解释或补充。',
                 },
                 {
@@ -133,9 +141,7 @@ class VisionOcrService {
             },
           ],
         },
-        options: Options(
-          headers: {'Authorization': 'Bearer $apiKey'},
-        ),
+        options: Options(headers: {'Authorization': 'Bearer $apiKey'}),
       );
       _ensureOk(response);
       final body = response.data;
@@ -170,9 +176,7 @@ class VisionOcrService {
         inputTokens: inputTokens,
         outputTokens: outputTokens,
       );
-    } on VisionOcrException {
-      rethrow;
-    } on DioException catch (e) {
+    } on VisionOcrException catch (e) {
       await _logUsage(
         providerName: picked.$1.name,
         model: picked.$2.modelId,
@@ -182,14 +186,27 @@ class VisionOcrService {
         status: UsageStatus.error,
         error: e.message,
       );
+      rethrow;
+    } on DioException catch (e) {
+      // Dio messages may include request headers or upstream response content.
       final code = e.response?.statusCode;
-      if (code == 401 || code == 403) {
-        throw VisionOcrException('识别失败：API Key 无效或无权限（HTTP $code）');
-      }
-      if (code == 429) {
-        throw const VisionOcrException('识别失败：请求过于频繁，请稍后重试');
-      }
-      throw VisionOcrException('识别请求失败：${e.message ?? '网络错误'}');
+      final error = code == 401 || code == 403
+          ? '识别失败：API Key 无效或无权限（HTTP $code）'
+          : code == 429
+          ? '识别失败：请求过于频繁，请稍后重试'
+          : code != null
+          ? '识别请求失败：HTTP $code'
+          : '识别请求失败：网络错误（${e.type.name}）';
+      await _logUsage(
+        providerName: picked.$1.name,
+        model: picked.$2.modelId,
+        inputTokens: 0,
+        outputTokens: 0,
+        durationMs: watch.elapsedMilliseconds,
+        status: UsageStatus.error,
+        error: error,
+      );
+      throw VisionOcrException(error);
     }
   }
 
@@ -224,17 +241,14 @@ class VisionOcrService {
     return '';
   }
 
-  String _trimBaseUrl(String baseUrl) =>
-      baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
+  String _trimBaseUrl(String baseUrl) => baseUrl.endsWith('/')
+      ? baseUrl.substring(0, baseUrl.length - 1)
+      : baseUrl;
 
   void _ensureOk(Response<Object> response) {
     final code = response.statusCode ?? 0;
     if (code >= 200 && code < 300) return;
-    final data = response.data;
-    final message = data is Map ? '${data['message'] ?? ''}' : '';
-    throw VisionOcrException(
-      '识别失败：HTTP $code${message.isEmpty ? '' : '（$message）'}',
-    );
+    throw VisionOcrException('识别失败：HTTP $code');
   }
 
   Future<void> _logUsage({
@@ -245,9 +259,9 @@ class VisionOcrService {
     required int durationMs,
     required UsageStatus status,
     String? error,
-  }) {
+  }) async {
     final cost = status == UsageStatus.ok
-        ? PriceTable.estimateCost(
+        ? await CostEstimator(_db).estimate(
             modelId: model,
             inputTokens: inputTokens,
             outputTokens: outputTokens,

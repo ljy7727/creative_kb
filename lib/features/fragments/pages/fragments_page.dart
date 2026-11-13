@@ -13,6 +13,7 @@ import '../../../core/db/database.dart';
 import '../../../core/router.dart';
 import '../../../shared/empty_state.dart';
 import '../../../shared/tag_chip_list.dart';
+import '../../../shared/workspace_header.dart';
 import '../models/fragment_models.dart';
 import '../services/fragment_ai_invoker.dart';
 import '../services/fragment_optimize_task.dart';
@@ -117,9 +118,7 @@ class _FragmentsPageState extends ConsumerState<FragmentsPage> {
       );
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text('已识别并填入文字（${result.model}）')),
-        );
+        ..showSnackBar(SnackBar(content: Text('已识别并填入文字（${result.model}）')));
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -163,83 +162,100 @@ class _FragmentsPageState extends ConsumerState<FragmentsPage> {
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1100),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                child: _EntryCard(
-                  textController: _textController,
-                  tagsController: _tagsController,
-                  useAi: _useAi,
-                  onUseAiChanged: (value) => setState(() => _useAi = value),
-                  aiEnabled: aiDisabledReason == null,
-                  aiDisabledReason: aiDisabledReason,
-                  presets: presets,
-                  selectedIntensity: _resolveIntensity(
-                    presets,
-                    defaultIntensity,
+          child: CustomScrollView(
+            slivers: [
+              SliverToBoxAdapter(
+                child: WorkspaceHeader(
+                  title: '灵感',
+                  subtitle: '先捕捉，再打磨。让一闪而过的想法成为创作起点。',
+                  icon: Icons.lightbulb_outline_rounded,
+                  trailing: Chip(label: Text('${view.fragments.length} 条')),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  child: _EntryCard(
+                    textController: _textController,
+                    tagsController: _tagsController,
+                    useAi: _useAi,
+                    onUseAiChanged: (value) => setState(() => _useAi = value),
+                    aiEnabled: aiDisabledReason == null,
+                    aiDisabledReason: aiDisabledReason,
+                    presets: presets,
+                    selectedIntensity: _resolveIntensity(
+                      presets,
+                      defaultIntensity,
+                    ),
+                    onIntensityChanged: (code) =>
+                        setState(() => _intensityCode = code),
+                    onSubmit: _submit,
+                    onOcr: _ocrBusy ? null : _ocrImage,
+                    ocrBusy: _ocrBusy,
                   ),
-                  onIntensityChanged: (code) =>
-                      setState(() => _intensityCode = code),
-                  onSubmit: _submit,
-                  onOcr: _ocrBusy ? null : _ocrImage,
-                  ocrBusy: _ocrBusy,
                 ),
               ),
-              const SizedBox(height: 8),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: _FilterBar(
-                  searchController: _searchController,
-                  onKeywordChanged: ref
-                      .read(fragmentsControllerProvider.notifier)
-                      .setKeyword,
-                  selectedTag: view.filter.tag,
-                  allTags: allTags,
-                  onTagSelected: (tag) => ref
-                      .read(fragmentsControllerProvider.notifier)
-                      .setTagFilter(tag),
+              const SliverToBoxAdapter(child: SizedBox(height: 16)),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: _FilterBar(
+                    searchController: _searchController,
+                    onKeywordChanged: ref
+                        .read(fragmentsControllerProvider.notifier)
+                        .setKeyword,
+                    selectedTag: view.filter.tag,
+                    allTags: allTags,
+                    onTagSelected: (tag) => ref
+                        .read(fragmentsControllerProvider.notifier)
+                        .setTagFilter(tag),
+                  ),
                 ),
               ),
-              const SizedBox(height: 4),
-              Expanded(
-                child: !view.dbReady
-                    ? const EmptyState(
-                        icon: Icons.storage_outlined,
-                        title: '数据库未初始化',
-                        hint: '请从应用主入口启动后再使用灵感碎片。',
-                      )
-                    : view.fragments.isEmpty
-                    ? const EmptyState(
-                        icon: Icons.lightbulb_outline,
-                        title: '还没有灵感记录',
-                        hint: '在上方随手记下第一条灵感；勾选「AI 优化后保存」可自动纠错、提炼并打标签。',
-                      )
-                    : visible.isEmpty
-                    ? const EmptyState(
-                        icon: Icons.search_off,
-                        title: '没有符合筛选条件的灵感',
-                        hint: '试试清除标签筛选或更换关键词。',
-                      )
-                    : ListView.separated(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                        itemCount: visible.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 8),
-                        itemBuilder: (context, index) {
-                          final fragment = visible[index];
-                          return _FragmentCard(
-                            fragment: fragment,
-                            optimizing: view.isOptimizing(fragment.id),
-                            dateFormat: dateFormat,
-                            onOpen: () => _openDetail(fragment.id),
-                            onTagTap: (tag) => ref
-                                .read(fragmentsControllerProvider.notifier)
-                                .setTagFilter(tag),
-                          );
-                        },
-                      ),
-              ),
+              const SliverToBoxAdapter(child: SizedBox(height: 12)),
+              if (!view.dbReady || view.fragments.isEmpty || visible.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: !view.dbReady
+                      ? const EmptyState(
+                          icon: Icons.storage_outlined,
+                          title: '数据库未初始化',
+                          hint: '请从应用主入口启动后再使用灵感碎片。',
+                        )
+                      : view.fragments.isEmpty
+                      ? const EmptyState(
+                          icon: Icons.lightbulb_outline,
+                          title: '还没有灵感记录',
+                          hint: '在上方随手记下第一条灵感；勾选「AI 优化后保存」可自动纠错、提炼并打标签。',
+                        )
+                      : visible.isEmpty
+                      ? const EmptyState(
+                          icon: Icons.search_off,
+                          title: '没有符合筛选条件的灵感',
+                          hint: '试试清除标签筛选或更换关键词。',
+                        )
+                      : const SizedBox.shrink(),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                  sliver: SliverList.separated(
+                    itemCount: visible.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (context, index) {
+                      final fragment = visible[index];
+                      return _FragmentCard(
+                        fragment: fragment,
+                        optimizing: view.isOptimizing(fragment.id),
+                        dateFormat: dateFormat,
+                        onOpen: () => _openDetail(fragment.id),
+                        onTagTap: (tag) => ref
+                            .read(fragmentsControllerProvider.notifier)
+                            .setTagFilter(tag),
+                      );
+                    },
+                  ),
+                ),
             ],
           ),
         ),

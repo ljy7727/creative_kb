@@ -2,6 +2,9 @@
 // GET https://api.github.com/repos/{owner}/{repo}/releases/latest，
 // semver 比对当前 pubspec version 与 tag；404 视为未发布（静默）。
 // 桌面端「前往下载」打开 Release 页；Android 直接打开 .apk 资产链接。
+import 'dart:io';
+
+import 'package:cryptography/cryptography.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -50,6 +53,7 @@ class UpdateCheckResult {
     this.releaseNotes,
     this.releasePageUrl,
     this.apkUrl,
+    this.apkSha256Url,
   });
 
   final String currentVersion;
@@ -66,6 +70,9 @@ class UpdateCheckResult {
 
   /// .apk 资产直链（Android「前往下载」目标；无 apk 资产时为 null）。
   final String? apkUrl;
+
+  /// APK 的 SHA-256 校验文件（`<apk>.sha256` 资产；旧版本发布没有时为 null）。
+  final String? apkSha256Url;
 
   bool get hasUpdate {
     final current = Semver.tryParse(currentVersion);
@@ -153,15 +160,19 @@ class UpdateChecker {
     final tagName = (data['tag_name'] as String?) ?? '';
     final latest = Semver.tryParse(tagName);
     String? apkUrl;
+    String? apkSha256Url;
     final assets = data['assets'];
     if (assets is List) {
       for (final asset in assets) {
         if (asset is Map) {
-          final name = (asset['name'] as String?) ?? '';
+          final name = ((asset['name'] as String?) ?? '').toLowerCase();
           final url = asset['browser_download_url'] as String?;
-          if (url != null && name.toLowerCase().endsWith('.apk')) {
+          // 只接受 GitHub 的 https 下载地址。
+          if (url == null || !isTrustedDownloadUrl(url)) continue;
+          if (name.endsWith('.apk') && apkUrl == null) {
             apkUrl = url;
-            break;
+          } else if (name.endsWith('.apk.sha256')) {
+            apkSha256Url = url;
           }
         }
       }
@@ -173,7 +184,38 @@ class UpdateChecker {
       releaseNotes: data['body'] as String?,
       releasePageUrl: data['html_url'] as String?,
       apkUrl: apkUrl,
+      apkSha256Url: apkSha256Url,
     );
+  }
+
+  /// 下载地址白名单：https + github.com / *.githubusercontent.com。
+  static bool isTrustedDownloadUrl(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.hasPort && uri.port != 443) {
+      return false;
+    }
+    final host = uri.host.toLowerCase();
+    return host == 'github.com' || host.endsWith('.githubusercontent.com');
+  }
+
+  /// 从 `sha256sum` 格式文本中取出 64 位十六进制摘要；格式不符返回 null。
+  static String? parseSha256(String text) {
+    final match = RegExp(r'(?<![0-9a-fA-F])([0-9a-fA-F]{64})(?![0-9a-fA-F])')
+        .firstMatch(text);
+    return match?.group(1)?.toLowerCase();
+  }
+
+  /// 计算文件 SHA-256（十六进制小写），分块读取不整体载入内存。
+  static Future<String> sha256OfFile(File file) async {
+    final sink = Sha256().newHashSink();
+    await for (final chunk in file.openRead()) {
+      sink.add(chunk);
+    }
+    sink.close();
+    final hash = await sink.hash();
+    return hash.bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
   }
 
   /// 「前往下载」目标链接：Android 优先 .apk 资产，其余平台开 Release 页。

@@ -467,6 +467,11 @@ class OpenAiCompatLlmClient implements LlmClient, EmbeddingUsageClient {
 
   static Map<String, String> _authHeaders(ProviderConfig provider) {
     if (provider.apiKey.isEmpty) return const {};
+    final urlIssue = validateProviderBaseUrl(provider.baseUrl);
+    if (urlIssue != null) {
+      // 拒绝把 Key 发往公网 http 地址（明文传输）。
+      throw LlmBadRequestException(urlIssue);
+    }
     return {'Authorization': 'Bearer ${provider.apiKey}'};
   }
 

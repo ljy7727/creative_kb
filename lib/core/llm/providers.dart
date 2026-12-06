@@ -30,6 +30,44 @@ class ProviderConfig {
   final String apiKey;
 }
 
+/// 校验厂商接口地址：须为 http/https；http 只允许本机或局域网地址
+/// （本地模型服务），公网地址必须 https，避免 API Key 明文传输。
+/// 返回中文错误描述，合法时返回 null。
+String? validateProviderBaseUrl(String url) {
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null || uri.host.isEmpty) return 'Base URL 格式不正确';
+  if (uri.scheme == 'https') return null;
+  if (uri.scheme != 'http') return 'Base URL 仅支持 http/https';
+  if (isLocalNetworkHost(uri.host)) return null;
+  return '公网地址请使用 https（http 会明文传输 API Key）';
+}
+
+/// 主机是否为本机或局域网（localhost、环回、私网 IPv4、IPv6 环回/ULA/链路本地）。
+bool isLocalNetworkHost(String host) {
+  final h = host.toLowerCase();
+  if (h == 'localhost' || h.endsWith('.localhost') || h.endsWith('.local')) {
+    return true;
+  }
+  final v4 = RegExp(r'^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$')
+      .firstMatch(h);
+  if (v4 != null) {
+    final a = int.parse(v4.group(1)!);
+    final b = int.parse(v4.group(2)!);
+    return a == 127 ||
+        a == 10 ||
+        (a == 172 && b >= 16 && b <= 31) ||
+        (a == 192 && b == 168);
+  }
+  final v6 = h.replaceAll('[', '').replaceAll(']', '');
+  if (v6.contains(':')) {
+    return v6 == '::1' ||
+        v6.startsWith('fc') ||
+        v6.startsWith('fd') ||
+        v6.startsWith('fe80');
+  }
+  return false;
+}
+
 /// 内置厂商预设（docs/02 A2，baseUrl 见 docs/01 第三节）。
 enum ProviderPreset {
   deepseek('DeepSeek', 'https://api.deepseek.com/v1'),

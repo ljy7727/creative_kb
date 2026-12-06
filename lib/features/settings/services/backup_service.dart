@@ -1,12 +1,18 @@
 // 数据备份与恢复（docs/02 模块E「数据」分组）：
 // 导出 = app.db 快照（VACUUM INTO，一致性快照不阻塞连接）+ schemas/*.json + manifest；
-// 导入 = 选择 zip → 校验 manifest 版本与必需条目 → 先自动导出一份备份 → 整体替换，
-// 替换后提示用户重启应用生效（drift 连接在进程内不可热切换，见 applyPendingImport）。
+// 导入 = 选择 zip → 校验 manifest、SQLite 完整性与 schema 版本 → 先自动导出一份备份 →
+// 暂存库文件与 schemas，提示用户立即重启（drift 连接在进程内不可热切换）。
+// 重启时 applyPendingImport 把旧库连同 WAL 改名为 app.db.bak 后换入；
+// 新库打开失败时 rollbackImport 自动回滚。
+// 主密钥可用口令包裹后随包携带（secret/master_key.json），使密码本能跨设备恢复。
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart' as sql;
+
+import '../../../core/crypto/secret_box.dart';
 
 /// 导出包内清单（导入时校验版本与必需条目）。
 class BackupManifest {
@@ -45,6 +51,14 @@ class BackupValidationException implements Exception {
   String toString() => '导入包校验失败：${issues.join('；')}';
 }
 
+/// 导入包携带了口令包裹的主密钥，需要用户输入备份口令（或选择跳过）。
+class BackupKeyPassphraseRequired implements Exception {
+  const BackupKeyPassphraseRequired();
+
+  @override
+  String toString() => '该备份包含加密的密码本密钥，需要输入备份口令';
+}
+
 class BackupService {
   BackupService({
     required this.dbFile,
@@ -54,6 +68,9 @@ class BackupService {
     this.appVersion,
     this.snapshotDb,
     this.markdownExporter,
+    this.secretBox,
+    this.maxSchemaVersion = 3,
+    this.keyIterations = SecretBoxService.defaultIterations,
   });
 
   /// drift 主库文件（app.db）。
@@ -77,21 +94,41 @@ class BackupService {
   final Future<void> Function(File target)? snapshotDb;
   final Future<Map<String, String>> Function(File snapshot)? markdownExporter;
 
+  /// 主密钥服务：导出时按口令包裹主密钥，导入时解开并暂存。null 时不处理密钥。
+  final SecretBoxService? secretBox;
+
+  /// 当前应用支持的最高数据库 schemaVersion（导入包更高时拒绝）。
+  final int maxSchemaVersion;
+
+  /// 包裹主密钥的 PBKDF2 迭代次数（测试可调低）。
+  final int keyIterations;
+
   static const _dbEntryName = 'app.db';
   static const _manifestEntryName = 'manifest.json';
   static const _schemasPrefix = 'schemas/';
   static const _memosPrefix = 'memos/';
+  static const keyEntryName = 'secret/master_key.json';
+
+  /// 包内单个条目的解压上限（防止异常包耗尽内存）。
+  static const maxEntryBytes = 512 * 1024 * 1024;
+
+  static const _sqliteHeader = 'SQLite format 3\u0000';
 
   /// 导出全量 zip 到 [destination]：`creative_kb-export-<时间戳>.zip`。
-  Future<File> exportTo(Directory destination) async {
+  /// 提供 [keyPassphrase] 时用其包裹密码本主密钥一并导出，换设备也能解开。
+  /// 先写 `.part` 再改名，中途失败不会留下看似完整的备份；同秒重名自动加序号。
+  Future<File> exportTo(Directory destination, {String? keyPassphrase}) async {
     await destination.create(recursive: true);
     final stamp = _timestamp();
-    final file = File(
-      p.join(destination.path, 'creative_kb-export-$stamp.zip'),
-    );
+    final file = _uniqueFile(destination, 'creative_kb-export-$stamp', '.zip');
     final archive = Archive();
 
-    final snapshot = File(p.join(destination.path, '.snapshot-$stamp.db'));
+    final snapshot = File(
+      p.join(
+        destination.path,
+        '.snapshot-${p.basenameWithoutExtension(file.path)}.db',
+      ),
+    );
     try {
       await _createSnapshot(snapshot);
       archive.addFile(_entryFromFile(snapshot, _dbEntryName));
@@ -128,6 +165,19 @@ class BackupService {
       }
     }
 
+    final box = secretBox;
+    var keyIncluded = false;
+    if (box != null && keyPassphrase != null && keyPassphrase.isNotEmpty) {
+      final wrapped = await box.exportWrappedKey(
+        keyPassphrase,
+        iterations: keyIterations,
+      );
+      if (wrapped != null) {
+        archive.addFile(ArchiveFile.string(keyEntryName, jsonEncode(wrapped)));
+        keyIncluded = true;
+      }
+    }
+
     final manifest = BackupManifest(
       version: BackupManifest.currentVersion,
       exportedAt: DateTime.now().toIso8601String(),
@@ -136,12 +186,22 @@ class BackupService {
     archive.addFile(
       ArchiveFile.string(
         _manifestEntryName,
-        const JsonEncoder.withIndent('  ').convert(manifest.toJson()),
+        const JsonEncoder.withIndent('  ').convert({
+          ...manifest.toJson(),
+          'schemaVersion': maxSchemaVersion,
+          'keyIncluded': keyIncluded,
+        }),
       ),
     );
 
     final bytes = ZipEncoder().encode(archive);
-    await file.writeAsBytes(bytes, flush: true);
+    final part = File('${file.path}.part');
+    try {
+      await part.writeAsBytes(bytes, flush: true);
+      await part.rename(file.path);
+    } finally {
+      if (part.existsSync()) await part.delete();
+    }
     return file;
   }
 
@@ -160,10 +220,19 @@ class BackupService {
     await target.writeAsBytes(await dbFile.readAsBytes(), flush: true);
   }
 
-  /// 导入 zip：校验 → 整体替换 schemas 与库文件（先自动备份当前数据到 exports/）。
-  /// 库文件写到 `app.db.imported` 暂存（drift 连接持有旧句柄，不能热覆盖），
-  /// 重启时由 [applyPendingImport] 换入。
-  Future<File> importFrom(List<int> zipBytes) async {
+  /// 导入 zip：全部校验通过后才产生副作用。
+  /// 1. manifest、数据库（文件头 + quick_check + schema 版本）、schema JSON、密钥口令；
+  /// 2. 自动备份当前数据到 exports/；
+  /// 3. 库文件暂存为 `app.db.imported`、schemas 暂存到 `schemas.imported/`，
+  ///    重启时由 [applyPendingImport] 换入；备忘录图片直接补写（只增不删）。
+  ///
+  /// 包内带有加密主密钥时：[keyPassphrase] 为空且未 [skipKey] → 抛
+  /// [BackupKeyPassphraseRequired]；口令错误 → [BackupValidationException]。
+  Future<File> importFrom(
+    List<int> zipBytes, {
+    String? keyPassphrase,
+    bool skipKey = false,
+  }) async {
     final issues = <String>[];
     final Archive archive;
     try {
@@ -172,22 +241,28 @@ class BackupService {
       throw const BackupValidationException(['不是合法的 zip 包']);
     }
 
-    BackupManifest? manifest;
+    Map<String, dynamic>? manifestJson;
     ArchiveFile? dbEntry;
+    ArchiveFile? keyEntry;
     final schemaEntries = <ArchiveFile>[];
     final memoEntries = <ArchiveFile>[];
     for (final file in archive.files) {
       if (!file.isFile) continue;
+      if (file.size > maxEntryBytes) {
+        issues.add('条目 ${file.name} 过大');
+        continue;
+      }
       if (file.name == _dbEntryName) {
         dbEntry = file;
       } else if (file.name == _manifestEntryName) {
         try {
-          manifest = BackupManifest.fromJson(
-            jsonDecode(utf8.decode(file.content)) as Map<String, dynamic>,
-          );
+          manifestJson =
+              jsonDecode(utf8.decode(file.content)) as Map<String, dynamic>;
         } catch (_) {
           issues.add('manifest.json 损坏');
         }
+      } else if (file.name == keyEntryName) {
+        keyEntry = file;
       } else if (file.name.startsWith(_schemasPrefix) &&
           file.name.toLowerCase().endsWith('.json')) {
         schemaEntries.add(file);
@@ -196,63 +271,203 @@ class BackupService {
       }
     }
     if (dbEntry == null) issues.add('缺少 $_dbEntryName（不是本应用的导出包）');
-    if (manifest == null && issues.isEmpty) issues.add('缺少 manifest.json');
-    if (manifest != null && manifest.version > BackupManifest.currentVersion) {
-      issues.add(
-        '导出包版本（${manifest.version}）高于当前应用支持版本'
-        '（${BackupManifest.currentVersion}），请先升级应用',
-      );
+    final manifest = manifestJson == null
+        ? null
+        : BackupManifest.fromJson(manifestJson);
+    if (manifestJson == null && !issues.contains('manifest.json 损坏')) {
+      issues.add('缺少 manifest.json');
     }
-    if (issues.isNotEmpty) {
-      throw BackupValidationException(issues);
-    }
-
-    // 操作前自动备份当前数据（docs/02 模块E）。
-    final backup = await exportTo(exportsDir);
-
-    // 整体替换 schemas。
-    if (schemasDir.existsSync()) {
-      for (final entity in schemasDir.listSync()) {
-        if (entity is File) await entity.delete();
+    if (manifest != null) {
+      if (manifest.version < 1) {
+        issues.add('manifest 版本无效');
+      } else if (manifest.version > BackupManifest.currentVersion) {
+        issues.add(
+          '导出包版本（${manifest.version}）高于当前应用支持版本'
+          '（${BackupManifest.currentVersion}），请先升级应用',
+        );
       }
-    } else {
-      await schemasDir.create(recursive: true);
     }
     for (final entry in schemaEntries) {
-      final out = File(p.join(schemasDir.path, p.basename(entry.name)));
-      await out.writeAsBytes(entry.content, flush: true);
+      try {
+        jsonDecode(utf8.decode(entry.content));
+      } catch (_) {
+        issues.add('Schema ${p.basename(entry.name)} 不是合法 JSON');
+      }
     }
+    if (issues.isNotEmpty) throw BackupValidationException(issues);
 
-    // 还原备忘录图片（memos/<name>；旧版导出包没有这些条目则跳过）。
-    final images = memosDir;
-    if (images != null && memoEntries.isNotEmpty) {
-      await images.create(recursive: true);
-      for (final entry in memoEntries) {
-        final name = p.basename(entry.name);
-        if (name.isEmpty) continue;
-        final out = File(p.join(images.path, name));
-        await out.writeAsBytes(entry.content, flush: true);
+    // 密钥口令先于任何写入校验，口令错误时不产生副作用。
+    List<int>? importedKey;
+    final box = secretBox;
+    if (keyEntry != null && box != null && !skipKey) {
+      if (keyPassphrase == null || keyPassphrase.isEmpty) {
+        throw const BackupKeyPassphraseRequired();
+      }
+      try {
+        importedKey = await SecretBoxService.unwrapKey(
+          jsonDecode(utf8.decode(keyEntry.content)) as Map<String, dynamic>,
+          keyPassphrase,
+        );
+      } on WrappedKeyException catch (e) {
+        throw BackupValidationException([e.message]);
+      } on FormatException {
+        throw const BackupValidationException(['密钥文件损坏']);
       }
     }
 
+    // 数据库：写临时文件后用 SQLite 实际打开校验，通过才暂存。
     await dbFile.parent.create(recursive: true);
-    final staged = File('${dbFile.path}.imported');
-    await staged.writeAsBytes(dbEntry!.content, flush: true);
-    return backup;
+    final validating = File('${dbFile.path}.validating');
+    await validating.writeAsBytes(dbEntry!.content, flush: true);
+    try {
+      final dbIssues = validateDatabaseFile(
+        validating,
+        maxSchemaVersion: maxSchemaVersion,
+      );
+      if (dbIssues.isNotEmpty) throw BackupValidationException(dbIssues);
+
+      // 操作前自动备份当前数据（docs/02 模块E）。
+      final backup = await exportTo(exportsDir);
+
+      if (schemaEntries.isNotEmpty) {
+        final stagedSchemas = _stagedSchemasDir(schemasDir);
+        if (stagedSchemas.existsSync()) {
+          await stagedSchemas.delete(recursive: true);
+        }
+        await stagedSchemas.create(recursive: true);
+        for (final entry in schemaEntries) {
+          final out = File(p.join(stagedSchemas.path, p.basename(entry.name)));
+          await out.writeAsBytes(entry.content, flush: true);
+        }
+      }
+
+      // 还原备忘录图片（memos/<name>；旧版导出包没有这些条目则跳过）。
+      final images = memosDir;
+      if (images != null && memoEntries.isNotEmpty) {
+        await images.create(recursive: true);
+        for (final entry in memoEntries) {
+          final name = p.basename(entry.name);
+          if (name.isEmpty) continue;
+          final out = File(p.join(images.path, name));
+          await out.writeAsBytes(entry.content, flush: true);
+        }
+      }
+
+      final staged = File('${dbFile.path}.imported');
+      if (staged.existsSync()) await staged.delete();
+      await validating.rename(staged.path);
+      if (importedKey != null) await box!.stagePendingKey(importedKey);
+      return backup;
+    } finally {
+      if (validating.existsSync()) await validating.delete();
+    }
   }
 
-  /// 启动入口调用（main.dart，打开数据库前）：存在待换入的 app.db.imported
-  /// 时原子替换并清理旧库 -wal/-shm。返回是否发生了导入替换。
-  static Future<bool> applyPendingImport(File dbFile) async {
+  /// 用 SQLite 只读打开并校验：文件头、`PRAGMA quick_check`、
+  /// `user_version`（1..[maxSchemaVersion]）与核心表存在。返回问题列表（空 = 通过）。
+  static List<String> validateDatabaseFile(
+    File file, {
+    required int maxSchemaVersion,
+  }) {
+    final issues = <String>[];
+    final bytes = file.existsSync() ? file.lengthSync() : 0;
+    if (bytes < 100) return ['数据库文件为空或过小'];
+    final header = file.openSync();
+    try {
+      final head = String.fromCharCodes(header.readSync(16));
+      if (head != _sqliteHeader) return ['app.db 不是 SQLite 数据库'];
+    } finally {
+      header.closeSync();
+    }
+    sql.Database? db;
+    try {
+      db = sql.sqlite3.open(file.path, mode: sql.OpenMode.readOnly);
+      final check = db.select('PRAGMA quick_check');
+      final ok =
+          check.length == 1 && check.first.values.first.toString() == 'ok';
+      if (!ok) issues.add('数据库完整性校验未通过');
+      final version = db.select('PRAGMA user_version').first.values.first;
+      final userVersion = version is int ? version : 0;
+      if (userVersion < 1) {
+        issues.add('数据库缺少版本信息（不是本应用的数据库）');
+      } else if (userVersion > maxSchemaVersion) {
+        issues.add('数据库版本（$userVersion）高于当前应用（$maxSchemaVersion），请先升级应用');
+      }
+      final tables = db.select(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN "
+        "('kb_entries','fragments','app_settings')",
+      );
+      if (tables.length < 3) issues.add('数据库缺少必需的数据表');
+    } on sql.SqliteException catch (e) {
+      issues.add('数据库无法打开：${e.message}');
+    } finally {
+      db?.close();
+    }
+    return issues;
+  }
+
+  static Directory _stagedSchemasDir(Directory schemasDir) =>
+      Directory('${schemasDir.path}.imported');
+
+  static Directory _backupSchemasDir(Directory schemasDir) =>
+      Directory('${schemasDir.path}.bak');
+
+  static const _sideSuffixes = ['', '-wal', '-shm', '-journal'];
+
+  /// 启动入口调用（main.dart，打开数据库前）：存在待换入的 app.db.imported 时，
+  /// 先把当前库连同 WAL/SHM 改名为 `app.db.bak*`（保留导入前及导入后未重启期间的写入），
+  /// 再换入新库；暂存的 schemas 同样换入并保留 `schemas.bak`。返回是否发生了替换。
+  static Future<bool> applyPendingImport(
+    File dbFile, {
+    Directory? schemasDir,
+  }) async {
     final staged = File('${dbFile.path}.imported');
     if (!staged.existsSync()) return false;
-    for (final suffix in ['-wal', '-shm']) {
-      final side = File('${dbFile.path}$suffix');
-      if (side.existsSync()) await side.delete();
+    for (final suffix in _sideSuffixes) {
+      final old = File('${dbFile.path}.bak$suffix');
+      if (old.existsSync()) await old.delete();
     }
-    await staged.copy(dbFile.path);
-    await staged.delete();
+    for (final suffix in _sideSuffixes) {
+      final current = File('${dbFile.path}$suffix');
+      if (current.existsSync()) {
+        await current.rename('${dbFile.path}.bak$suffix');
+      }
+    }
+    await staged.rename(dbFile.path);
+
+    if (schemasDir != null) {
+      final stagedSchemas = _stagedSchemasDir(schemasDir);
+      if (stagedSchemas.existsSync()) {
+        final backup = _backupSchemasDir(schemasDir);
+        if (backup.existsSync()) await backup.delete(recursive: true);
+        if (schemasDir.existsSync()) await schemasDir.rename(backup.path);
+        await stagedSchemas.rename(schemasDir.path);
+      }
+    }
     return true;
+  }
+
+  /// 换入的新库打开失败时回滚到 `app.db.bak`（及 `schemas.bak`）。
+  static Future<void> rollbackImport(
+    File dbFile, {
+    Directory? schemasDir,
+  }) async {
+    if (!File('${dbFile.path}.bak').existsSync()) return;
+    for (final suffix in _sideSuffixes) {
+      final current = File('${dbFile.path}$suffix');
+      if (current.existsSync()) await current.delete();
+    }
+    for (final suffix in _sideSuffixes) {
+      final backup = File('${dbFile.path}.bak$suffix');
+      if (backup.existsSync()) await backup.rename('${dbFile.path}$suffix');
+    }
+    if (schemasDir != null) {
+      final backup = _backupSchemasDir(schemasDir);
+      if (backup.existsSync()) {
+        if (schemasDir.existsSync()) await schemasDir.delete(recursive: true);
+        await backup.rename(schemasDir.path);
+      }
+    }
   }
 
   /// 列出 exports/ 下已有导出包（新的在前）。
@@ -267,6 +482,17 @@ class BackupService {
           ..sort((a, b) => b.path.compareTo(a.path));
     return files;
   }
+}
+
+File _uniqueFile(Directory dir, String base, String ext) {
+  var candidate = File(p.join(dir.path, '$base$ext'));
+  var n = 2;
+  while (candidate.existsSync() ||
+      File('${candidate.path}.part').existsSync()) {
+    candidate = File(p.join(dir.path, '$base-$n$ext'));
+    n++;
+  }
+  return candidate;
 }
 
 ArchiveFile _entryFromFile(File file, String name) {

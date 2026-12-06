@@ -3,9 +3,13 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- 应用内下载新版本 APK 并拉起系统安装器（更新检查「下载并安装」）。 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!-- 关闭系统自动备份：安全存储的 Keystore 密钥无法随备份迁移，恢复后会读取失败；
+         数据迁移请使用应用内「导出 / 导入」（可携带口令保护的密码本密钥）。 -->
     <application
         android:label="creative_kb"
         android:name="${applicationName}"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher">
         <activity
             android:name=".MainActivity"

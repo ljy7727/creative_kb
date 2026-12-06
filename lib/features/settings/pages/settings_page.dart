@@ -613,6 +613,11 @@ Future<void> _showAddProviderDialog(BuildContext context, WidgetRef ref) async {
     _toast(context, '名称与 Base URL 不能为空');
     return;
   }
+  final urlIssue = validateProviderBaseUrl(baseUrl);
+  if (urlIssue != null) {
+    _toast(context, urlIssue);
+    return;
+  }
   final db = ref.read(settingsDbProvider)!;
   final keyRef = buildKeyRef(presetCode: preset.name, providerName: name);
   await db.providersDao.add(
@@ -1196,9 +1201,29 @@ class _DataGroupState extends ConsumerState<_DataGroup> {
         if (mounted) _toast(context, '数据目录不可用，无法导出');
         return;
       }
-      final file = await service.exportTo(service.exportsDir);
+      // 有密码本主密钥时询问是否用口令一并导出（否则换设备后密码本无法解开）。
+      String? passphrase;
+      final box = service.secretBox;
+      if (box != null && await box.hasMasterKey()) {
+        if (!mounted) return;
+        final choice = await showDialog<_ExportKeyChoice>(
+          context: context,
+          builder: (_) => const _ExportKeyDialog(),
+        );
+        if (choice == null) return;
+        passphrase = choice.passphrase;
+      }
+      final file = await service.exportTo(
+        service.exportsDir,
+        keyPassphrase: passphrase,
+      );
       if (mounted) {
-        _toast(context, '已导出到 ${file.path}');
+        _toast(
+          context,
+          passphrase == null
+              ? '已导出到 ${file.path}'
+              : '已导出到 ${file.path}（含口令保护的密码本密钥）',
+        );
       }
     } catch (e) {
       if (mounted) _toast(context, '导出失败：$e');
@@ -1223,26 +1248,67 @@ class _DataGroupState extends ConsumerState<_DataGroup> {
       final path = picked?.path;
       if (path == null) return;
       final bytes = await File(path).readAsBytes();
-      final backup = await service.importFrom(bytes);
-      ref.invalidate(schemaRegistryProvider);
-      if (mounted) {
-        await showDialog<void>(
-          context: context,
-          builder: (dialogContext) => AlertDialog(
-            title: const Text('导入完成'),
+
+      String? passphrase;
+      var skipKey = false;
+      File? backup;
+      String? keyError;
+      while (backup == null) {
+        try {
+          backup = await service.importFrom(
+            bytes,
+            keyPassphrase: passphrase,
+            skipKey: skipKey,
+          );
+        } on BackupKeyPassphraseRequired {
+          if (!mounted) return;
+          final choice = await showDialog<_ImportKeyChoice>(
+            context: context,
+            builder: (_) => _ImportKeyDialog(error: keyError),
+          );
+          if (choice == null) return;
+          passphrase = choice.passphrase;
+          skipKey = choice.skip;
+        } on BackupValidationException catch (e) {
+          // 口令错误：重新询问；其他校验问题直接报告。
+          if (passphrase != null && e.issues.contains('备份口令不正确')) {
+            keyError = '口令不正确，请重试';
+            passphrase = null;
+            continue;
+          }
+          rethrow;
+        }
+      }
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => PopScope(
+          canPop: false,
+          child: AlertDialog(
+            title: const Text('导入完成，需要重启'),
             content: Text(
-              'Schema 已热加载；数据库将在下次启动时换入。\n\n'
-              '导入前的数据已自动备份到：\n${backup.path}',
+              '备份已校验通过，将在应用重新打开时换入'
+              '${skipKey ? '（未导入密码本密钥）' : ''}。\n'
+              '为避免新写入的内容被替换，请现在关闭应用后重新打开。\n\n'
+              '导入前的数据已自动备份到：\n${backup!.path}',
             ),
             actions: [
               FilledButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                child: const Text('知道了'),
+                key: const ValueKey('import-restart'),
+                onPressed: () async {
+                  try {
+                    await ref.read(settingsDbProvider)?.close();
+                  } finally {
+                    exit(0);
+                  }
+                },
+                child: const Text('关闭应用'),
               ),
             ],
           ),
-        );
-      }
+        ),
+      );
     } on BackupValidationException catch (e) {
       if (mounted) _toast(context, e.toString());
     } catch (e) {
@@ -1258,7 +1324,8 @@ class _DataGroupState extends ConsumerState<_DataGroup> {
       title: '数据导出 / 导入',
       subtitle:
           '导出 = SQLite 数据库 + Markdown 文档 + schemas + 备忘录图片 + 版本清单的 zip；'
-          '导入前会自动备份当前数据，导入后重启应用生效。',
+          '导入前会校验并自动备份当前数据，导入后需重启应用生效。'
+          '导出时可设置备份口令，密码本才能在其他设备上恢复。',
       children: [
         Wrap(
           spacing: 8,
@@ -1276,6 +1343,171 @@ class _DataGroupState extends ConsumerState<_DataGroup> {
             ),
           ],
         ),
+      ],
+    );
+  }
+}
+
+class _ExportKeyChoice {
+  const _ExportKeyChoice(this.passphrase);
+  final String? passphrase;
+}
+
+/// 导出时为密码本主密钥设置备份口令（可跳过）。
+class _ExportKeyDialog extends StatefulWidget {
+  const _ExportKeyDialog();
+
+  @override
+  State<_ExportKeyDialog> createState() => _ExportKeyDialogState();
+}
+
+class _ExportKeyDialogState extends State<_ExportKeyDialog> {
+  final _pass = TextEditingController();
+  final _confirm = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _pass.dispose();
+    _confirm.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (_pass.text.length < 6) {
+      setState(() => _error = '口令至少 6 位');
+      return;
+    }
+    if (_pass.text != _confirm.text) {
+      setState(() => _error = '两次输入不一致');
+      return;
+    }
+    Navigator.of(context).pop(_ExportKeyChoice(_pass.text));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('保护密码本密钥'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                '密码本的加密密钥保存在本机系统安全存储中。设置备份口令后，'
+                '密钥会被口令加密后放进备份，在其他设备或重装后导入时输入口令即可解开密码本。'
+                '\n不设置则备份只能在本机恢复密码本。口令无法找回，请妥善保管。',
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                key: const ValueKey('export-key-pass'),
+                controller: _pass,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: '备份口令'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                key: const ValueKey('export-key-confirm'),
+                controller: _confirm,
+                obscureText: true,
+                decoration: InputDecoration(
+                  labelText: '再次输入',
+                  errorText: _error,
+                ),
+                onSubmitted: (_) => _submit(),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        TextButton(
+          onPressed: () =>
+              Navigator.of(context).pop(const _ExportKeyChoice(null)),
+          child: const Text('不带密钥导出'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('导出')),
+      ],
+    );
+  }
+}
+
+class _ImportKeyChoice {
+  const _ImportKeyChoice({this.passphrase, this.skip = false});
+  final String? passphrase;
+  final bool skip;
+}
+
+/// 导入带密钥的备份时输入备份口令；可选择跳过（保留本机密钥）。
+class _ImportKeyDialog extends StatefulWidget {
+  const _ImportKeyDialog({this.error});
+  final String? error;
+
+  @override
+  State<_ImportKeyDialog> createState() => _ImportKeyDialogState();
+}
+
+class _ImportKeyDialogState extends State<_ImportKeyDialog> {
+  final _pass = TextEditingController();
+
+  @override
+  void dispose() {
+    _pass.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (_pass.text.isEmpty) return;
+    Navigator.of(context).pop(_ImportKeyChoice(passphrase: _pass.text));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('输入备份口令'),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '此备份包含口令保护的密码本密钥。输入导出时设置的口令以恢复密码本；'
+              '在原设备上恢复时也可跳过，继续使用本机密钥。',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const ValueKey('import-key-pass'),
+              controller: _pass,
+              obscureText: true,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: '备份口令',
+                errorText: widget.error,
+              ),
+              onSubmitted: (_) => _submit(),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        TextButton(
+          onPressed: () =>
+              Navigator.of(context).pop(const _ImportKeyChoice(skip: true)),
+          child: const Text('跳过密钥'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('导入')),
       ],
     );
   }

@@ -75,10 +75,17 @@ jobs:
         with:
           name: creative_kb-android
 
+      - name: 生成 SHA-256 校验文件（应用内更新下载后比对）
+        run: |
+          sha256sum creative_kb-android.apk > creative_kb-android.apk.sha256
+          sha256sum creative_kb-windows-amd64.zip > creative_kb-windows-amd64.zip.sha256
+
       - name: 发布 Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             creative_kb-windows-amd64.zip
+            creative_kb-windows-amd64.zip.sha256
             creative_kb-android.apk
+            creative_kb-android.apk.sha256
           generate_release_notes: true

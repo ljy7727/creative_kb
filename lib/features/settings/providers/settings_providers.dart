@@ -13,6 +13,7 @@ import '../../../core/llm/model_catalog.dart';
 import '../../../core/seed/app_data_dir.dart';
 import '../../../core/storage/secure_keys.dart';
 import '../../../core/update/update_checker.dart';
+import '../../memos/providers/memos_providers.dart' show secretBoxProvider;
 import '../services/backup_service.dart';
 import '../services/markdown_export.dart';
 
@@ -95,6 +96,8 @@ final backupServiceProvider = FutureProvider<BackupService?>((ref) async {
     // 备忘录图片目录（与 MemoImageStore 同一布局），随备份包导出/还原。
     memosDir: Directory(p.join(dir.path, 'memos')),
     markdownExporter: markdownFromSnapshot,
+    secretBox: ref.watch(secretBoxProvider),
+    maxSchemaVersion: db.schemaVersion,
     snapshotDb: (target) async {
       // VACUUM INTO 生成一致性快照（sqlite ≥3.27）；路径内单引号转义。
       final escaped = target.path.replaceAll("'", "''");
@@ -107,9 +110,7 @@ final backupServiceProvider = FutureProvider<BackupService?>((ref) async {
 final themeModeProvider = StreamProvider<ThemeMode>((ref) {
   final db = ref.watch(settingsDbProvider);
   if (db == null) return Stream.value(ThemeMode.system);
-  return db.appSettingsDao
-      .watch(AppSettingKeys.themeMode)
-      .map(parseThemeMode);
+  return db.appSettingsDao.watch(AppSettingKeys.themeMode).map(parseThemeMode);
 });
 
 ThemeMode parseThemeMode(String? value) => switch (value) {

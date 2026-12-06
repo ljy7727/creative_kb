@@ -1,4 +1,6 @@
 // 密码本详情（v0.3）：字段点击复制（双击），支持自定义字段与备注。
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -50,12 +52,16 @@ class _PasswordDetailPageState extends ConsumerState<PasswordDetailPage> {
   Future<void> _copy(String label, String value) async {
     if (value.isEmpty) return;
     await Clipboard.setData(ClipboardData(text: value));
+    scheduleClipboardClear(value);
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
-          content: Text(label.isEmpty ? '已复制' : '已复制「$label」'),
+          content: Text(
+            '${label.isEmpty ? '已复制' : '已复制「$label」'}，'
+            '${clipboardClearDelay.inSeconds} 秒后自动清除',
+          ),
           duration: const Duration(seconds: 1),
         ),
       );
@@ -151,9 +157,7 @@ class _PasswordDetailPageState extends ConsumerState<PasswordDetailPage> {
                                   _copy(field.label, field.value),
                               child: Tooltip(
                                 message: '双击复制',
-                                waitDuration: const Duration(
-                                  milliseconds: 400,
-                                ),
+                                waitDuration: const Duration(milliseconds: 400),
                                 child: SelectableText(
                                   field.value,
                                   style: theme.textTheme.titleMedium,
@@ -194,4 +198,25 @@ class _PasswordDetailPageState extends ConsumerState<PasswordDetailPage> {
             ),
     );
   }
+}
+
+/// 复制敏感内容后自动清除剪贴板的延迟。
+const clipboardClearDelay = Duration(seconds: 60);
+
+Timer? _clipboardTimer;
+
+/// [clipboardClearDelay] 后若剪贴板仍是 [value] 则清空（用户已复制别的内容时不动）。
+/// 页面关闭后计时器继续有效。
+void scheduleClipboardClear(String value) {
+  _clipboardTimer?.cancel();
+  _clipboardTimer = Timer(clipboardClearDelay, () async {
+    try {
+      final current = await Clipboard.getData(Clipboard.kTextPlain);
+      if (current?.text == value) {
+        await Clipboard.setData(const ClipboardData(text: ''));
+      }
+    } catch (_) {
+      // 剪贴板不可用（无焦点等）：忽略。
+    }
+  });
 }

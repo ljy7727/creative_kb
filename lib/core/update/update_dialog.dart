@@ -1,6 +1,8 @@
 // 更新弹窗（设置页与启动自动检查共用）：
 // 展示「当前版本 → 最新版本」与 Release Notes；Android 支持应用内下载 APK
 // 并拉起系统安装器，桌面端打开 Release 页。
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
@@ -11,10 +13,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'update_checker.dart';
 
 /// 展示更新对话框。返回后由调用方决定是否继续其它流程。
-Future<void> showUpdateDialog(
-  BuildContext context,
-  UpdateCheckResult result,
-) {
+Future<void> showUpdateDialog(BuildContext context, UpdateCheckResult result) {
   return showDialog<void>(
     context: context,
     builder: (_) => _UpdateDialog(result: result),
@@ -38,10 +37,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
   bool get _isAndroid => UpdateChecker.isAndroidPlatform;
 
   Future<void> _openReleasePage() async {
-    final url = UpdateChecker.downloadUrl(
-      widget.result,
-      isAndroid: _isAndroid,
-    );
+    final url = UpdateChecker.downloadUrl(widget.result, isAndroid: _isAndroid);
     try {
       await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
     } catch (e) {
@@ -63,32 +59,58 @@ class _UpdateDialogState extends State<_UpdateDialog> {
       _error = null;
     });
     try {
+      if (!UpdateChecker.isTrustedDownloadUrl(url)) {
+        throw const FormatException('下载地址不受信任');
+      }
       final dir = await getTemporaryDirectory();
       final fileName =
           'creative_kb-${widget.result.latestVersion ?? 'update'}.apk';
       final path = '${dir.path}/$fileName';
+      final part = File('$path.part');
       final dio = Dio(
         BaseOptions(
           connectTimeout: const Duration(seconds: 20),
           receiveTimeout: const Duration(minutes: 10),
         ),
       );
+      // 有校验文件时先取期望摘要；取不到格式正确的摘要视为失败。
+      String? expected;
+      final shaUrl = widget.result.apkSha256Url;
+      if (shaUrl != null) {
+        final text = await dio.get<String>(
+          shaUrl,
+          options: Options(responseType: ResponseType.plain),
+        );
+        expected = UpdateChecker.parseSha256(text.data ?? '');
+        if (expected == null) {
+          throw const FormatException('校验文件格式不正确');
+        }
+      }
+      // 先写 .part，校验通过再改名，避免拉起不完整或被篡改的安装包。
       await dio.download(
         url,
-        path,
+        part.path,
         onReceiveProgress: (received, total) {
           if (!mounted) return;
           setState(() => _progress = total > 0 ? received / total : null);
         },
       );
+      if (expected != null) {
+        final actual = await UpdateChecker.sha256OfFile(part);
+        if (actual != expected) {
+          await part.delete();
+          throw const FormatException('安装包校验失败（SHA-256 不一致），已删除');
+        }
+      }
+      final target = File(path);
+      if (target.existsSync()) await target.delete();
+      await part.rename(path);
       final opened = await OpenFilex.open(path);
       if (!mounted) return;
       if (opened.type == ResultType.done) {
         Navigator.of(context).pop();
       } else {
-        setState(
-          () => _error = '无法拉起安装器（${opened.message}）。APK 已保存：$path',
-        );
+        setState(() => _error = '无法拉起安装器（${opened.message}）。APK 已保存：$path');
       }
     } catch (e) {
       if (mounted) setState(() => _error = '下载失败：$e');
@@ -121,9 +143,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
             else
               ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 240),
-                child: SingleChildScrollView(
-                  child: MarkdownBody(data: notes),
-                ),
+                child: SingleChildScrollView(child: MarkdownBody(data: notes)),
               ),
             if (_downloading) ...[
               const SizedBox(height: 16),
@@ -155,9 +175,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
         ),
         FilledButton(
           onPressed: _downloading ? null : _installOrDownload,
-          child: Text(
-            _isAndroid && result.apkUrl != null ? '下载并安装' : '前往下载',
-          ),
+          child: Text(_isAndroid && result.apkUrl != null ? '下载并安装' : '前往下载'),
         ),
       ],
     );

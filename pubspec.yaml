@@ -55,6 +55,8 @@ dependencies:
   open_filex: ^5.0.0
   cryptography: ^2.9.0
   html: ^0.15.7
+  sqlite3: ^3.7.1
+  fast_gbk: ^1.0.0
 
 dev_dependencies:
   flutter_test:

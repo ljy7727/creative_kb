@@ -36,6 +36,9 @@ class _PasswordEditPageState extends ConsumerState<PasswordEditPage> {
   bool _loading = true;
   bool _saving = false;
 
+  /// 编辑已有条目时读取失败：禁止保存，避免用空字段覆盖原条目。
+  String? _loadError;
+
   bool get _isNew => widget.entryId == null;
 
   @override
@@ -66,22 +69,25 @@ class _PasswordEditPageState extends ConsumerState<PasswordEditPage> {
       final entry = await ref.read(passwordServiceProvider).load(id);
       if (!mounted) return;
       setState(() {
-        if (entry != null) {
-          _nameController.text = entry.name;
-          _noteController.text = entry.note;
-          for (final field in entry.fields) {
-            _rows.add(
-              _FieldRow(label: field.label, value: field.value),
-            );
-          }
+        if (entry == null) {
+          _loadError = '条目不存在或已被删除';
+          _loading = false;
+          return;
+        }
+        _nameController.text = entry.name;
+        _noteController.text = entry.note;
+        for (final field in entry.fields) {
+          _rows.add(_FieldRow(label: field.label, value: field.value));
         }
         if (_rows.isEmpty) _rows.add(_FieldRow(label: '密码'));
         _loading = false;
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _loading = false);
-      _toast('读取失败：$e');
+      setState(() {
+        _loading = false;
+        _loadError = '读取失败：$e';
+      });
     }
   }
 
@@ -95,7 +101,7 @@ class _PasswordEditPageState extends ConsumerState<PasswordEditPage> {
   }
 
   Future<void> _save() async {
-    if (_saving) return;
+    if (_saving || _loadError != null) return;
     final name = _nameController.text.trim();
     if (name.isEmpty) {
       _toast('请填写名称');
@@ -154,7 +160,9 @@ class _PasswordEditPageState extends ConsumerState<PasswordEditPage> {
           Padding(
             padding: const EdgeInsets.only(right: 12, left: 4),
             child: FilledButton(
-              onPressed: _saving || _loading ? null : _save,
+              onPressed: _saving || _loading || _loadError != null
+                  ? null
+                  : _save,
               child: Text(_saving ? '保存中…' : '保存'),
             ),
           ),
@@ -162,6 +170,34 @@ class _PasswordEditPageState extends ConsumerState<PasswordEditPage> {
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
+          : _loadError != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.error_outline, color: theme.colorScheme.error),
+                    const SizedBox(height: 12),
+                    Text(
+                      '${_loadError!}\n为避免覆盖原有内容，当前不能保存。',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton(
+                      onPressed: () {
+                        setState(() {
+                          _loadError = null;
+                          _loading = true;
+                        });
+                        _load();
+                      },
+                      child: const Text('重试'),
+                    ),
+                  ],
+                ),
+              ),
+            )
           : Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 900),

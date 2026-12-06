@@ -1,11 +1,15 @@
 // 书籍导入（v0.4）：章节切分、TXT/MD 文件导入、网页链接导入。
 // 链接抓取遵循安全约束：仅 http/https；校验 host 并解析 IP，拒绝环回/私网/
-// 链路本地/保留地址；手动跟随有限次重定向且每次重新校验；限制响应体积。
+// 链路本地/保留地址；手动跟随有限次重定向且每次重新校验；流式读取并在超限时立即中止。
+// 文本按 UTF-8 严格解码，失败时回退 GBK（GB18030 常用子集），避免中文小说整本乱码。
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:fast_gbk/fast_gbk.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 
@@ -63,11 +67,16 @@ class BookImportService {
   Future<List<ImportedBook>> importFiles(List<PlatformFile> files) async {
     final books = <ImportedBook>[];
     for (final file in files) {
+      // 先看文件大小，避免把误选的超大文件整体读进内存。
+      final size = await file.length();
+      if (size != null && size > _maxHtmlBytes) {
+        throw BookImportException('文件过大（>3MB）：${file.name}');
+      }
       final bytes = await file.xFile.readAsBytes();
       if (bytes.length > _maxHtmlBytes) {
         throw BookImportException('文件过大（>3MB）：${file.name}');
       }
-      final text = utf8.decode(bytes, allowMalformed: true).trim();
+      final text = decodeText(bytes).trim();
       if (text.isEmpty) continue;
       final baseName = file.name.contains('.')
           ? file.name.substring(0, file.name.lastIndexOf('.'))
@@ -90,14 +99,14 @@ class BookImportService {
   Future<ImportedBook> importUrl(String rawUrl) async {
     var url = rawUrl.trim();
     var redirects = 0;
-    Response<List<int>> response;
+    Response<ResponseBody> response;
     while (true) {
       await _validateUrl(url);
       try {
-        response = await _dio.get<List<int>>(
+        response = await _dio.get<ResponseBody>(
           url,
           options: Options(
-            responseType: ResponseType.bytes,
+            responseType: ResponseType.stream,
             followRedirects: false,
             headers: {
               'User-Agent':
@@ -122,24 +131,76 @@ class BookImportService {
         if (redirects > _maxRedirects) {
           throw const BookImportException('重定向次数过多');
         }
+        await _discard(response.data);
         url = Uri.parse(url).resolve(location).toString();
         continue;
       }
       if (status >= 400) {
+        await _discard(response.data);
         throw BookImportException('抓取失败：HTTP $status');
       }
       break;
     }
 
-    final bytes = response.data ?? const <int>[];
+    final bytes = await readLimited(response.data, _maxHtmlBytes);
     if (bytes.isEmpty) {
       throw const BookImportException('页面内容为空');
     }
-    if (bytes.length > _maxHtmlBytes) {
+    final html = decodeText(bytes);
+    return parseHtmlBook(html, sourceUrl: url);
+  }
+
+  /// 流式读取响应体，累计超过 [limit] 立即中止（慢速无限流也不会一直占内存）。
+  static Future<Uint8List> readLimited(ResponseBody? body, int limit) async {
+    if (body == null) return Uint8List(0);
+    final declared = body.contentLength;
+    if (declared > limit) {
+      await _discard(body);
       throw const BookImportException('页面过大（>3MB），暂不支持导入');
     }
-    final html = utf8.decode(bytes, allowMalformed: true);
-    return parseHtmlBook(html, sourceUrl: url);
+    final builder = BytesBuilder(copy: false);
+    try {
+      await for (final chunk in body.stream.timeout(
+        const Duration(seconds: 30),
+      )) {
+        builder.add(chunk);
+        if (builder.length > limit) {
+          throw const BookImportException('页面过大（>3MB），暂不支持导入');
+        }
+      }
+    } on BookImportException {
+      rethrow;
+    } catch (_) {
+      throw const BookImportException('抓取失败：读取页面超时或连接中断');
+    }
+    return builder.takeBytes();
+  }
+
+  static Future<void> _discard(ResponseBody? body) async {
+    if (body == null) return;
+    try {
+      await body.stream.drain<void>();
+    } catch (_) {}
+  }
+
+  /// UTF-8（含 BOM）严格解码；失败回退 GBK；仍失败则宽松 UTF-8。
+  static String decodeText(List<int> bytes) {
+    var data = bytes;
+    if (data.length >= 3 &&
+        data[0] == 0xEF &&
+        data[1] == 0xBB &&
+        data[2] == 0xBF) {
+      data = data.sublist(3);
+    }
+    try {
+      return utf8.decode(data);
+    } on FormatException {
+      try {
+        return gbk.decode(data);
+      } catch (_) {
+        return utf8.decode(data, allowMalformed: true);
+      }
+    }
   }
 
   /// 章节切分：中文「第X章/回/节/卷」或 Markdown 1–3 级标题；
@@ -291,6 +352,9 @@ class BookImportService {
   }
 
   /// 判断原始 IP 是否公网可访问（拒绝环回/私网/链路本地/保留/组播）。
+  @visibleForTesting
+  static bool isPublicAddress(List<int> bytes) => _isPublicAddress(bytes);
+
   static bool _isPublicAddress(List<int> bytes) {
     if (bytes.length == 4) {
       final a = bytes[0];
@@ -307,9 +371,35 @@ class BookImportService {
     }
     if (bytes.length == 16) {
       final allZero = bytes.sublist(0, 15).every((v) => v == 0);
-      if (allZero && bytes[15] == 1) return false; // ::1
+      if (allZero && (bytes[15] == 0 || bytes[15] == 1)) {
+        return false; // :: 与 ::1
+      }
+      final first10Zero = bytes.sublist(0, 10).every((v) => v == 0);
+      // ::ffff:a.b.c.d（IPv4 映射）按内嵌 IPv4 判断。
+      if (first10Zero && bytes[10] == 0xFF && bytes[11] == 0xFF) {
+        return _isPublicAddress(bytes.sublist(12));
+      }
+      // ::a.b.c.d（已废弃的 IPv4 兼容地址）一律拒绝。
+      if (first10Zero && bytes[10] == 0 && bytes[11] == 0) return false;
+      // 64:ff9b::/96 NAT64：按内嵌 IPv4 判断。
+      if (bytes[0] == 0x00 &&
+          bytes[1] == 0x64 &&
+          bytes[2] == 0xFF &&
+          bytes[3] == 0x9B &&
+          bytes.sublist(4, 12).every((v) => v == 0)) {
+        return _isPublicAddress(bytes.sublist(12));
+      }
+      // 2001:db8::/32 文档地址。
+      if (bytes[0] == 0x20 &&
+          bytes[1] == 0x01 &&
+          bytes[2] == 0x0D &&
+          bytes[3] == 0xB8) {
+        return false;
+      }
       if ((bytes[0] & 0xFE) == 0xFC) return false; // fc00::/7
-      if (bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80) return false; // fe80::/10
+      if (bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80) {
+        return false; // fe80::/10
+      }
       if (bytes[0] == 0xFF) return false; // ff00::/8
       return true;
     }

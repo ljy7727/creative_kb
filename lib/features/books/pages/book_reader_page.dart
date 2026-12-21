@@ -3,12 +3,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 
+import '../../../shared/theme.dart';
+
 class BookReaderPage extends StatelessWidget {
-  const BookReaderPage({
-    super.key,
-    required this.title,
-    required this.content,
-  });
+  const BookReaderPage({super.key, required this.title, required this.content});
 
   final String title;
   final String content;
@@ -16,15 +14,24 @@ class BookReaderPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(title)),
-      body: Center(
+      appBar: AppBar(
+        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+      body: Align(
+        alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 860),
           // MarkdownBody 本身不滚动，必须包在滚动容器里（否则长章节无法下滑）。
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
+            padding: AppTheme.readerPadding,
             child: MarkdownBody(
               data: content,
+              styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context))
+                  .copyWith(
+                    p: Theme.of(context).textTheme.bodyLarge
+                        ?.copyWith(height: 1.8),
+                    blockSpacing: AppTheme.sectionGap,
+                  ),
               selectable: true,
               sizedImageBuilder: (config) => _buildImage(context, config),
             ),
@@ -37,7 +44,7 @@ class BookReaderPage extends StatelessWidget {
   Widget _buildImage(BuildContext context, MarkdownImageConfig config) {
     final source = config.uri.toString();
     final error = Container(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(AppTheme.gutter),
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
       child: const Icon(Icons.broken_image_outlined, size: 36),
     );
@@ -55,7 +62,7 @@ class BookReaderPage extends StatelessWidget {
         loadingBuilder: (context, child, progress) => progress == null
             ? child
             : const Padding(
-                padding: EdgeInsets.all(16),
+                padding: AppTheme.pagePadding,
                 child: Center(child: CircularProgressIndicator()),
               ),
         errorBuilder: (_, _, _) => error,
@@ -64,7 +71,7 @@ class BookReaderPage extends StatelessWidget {
       image = error;
     }
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10),
+      padding: const EdgeInsets.symmetric(vertical: AppTheme.panelGap),
       child: GestureDetector(
         onTap: () => _openViewer(context, source),
         child: Stack(
@@ -72,16 +79,16 @@ class BookReaderPage extends StatelessWidget {
           children: [
             image,
             Container(
-              margin: const EdgeInsets.all(6),
-              padding: const EdgeInsets.all(4),
+              margin: const EdgeInsets.all(AppTheme.controlGap),
+              padding: const EdgeInsets.all(AppTheme.smallGap),
               decoration: BoxDecoration(
-                color: Colors.black54,
-                borderRadius: BorderRadius.circular(6),
+                color: AppTheme.viewerBackground.withValues(alpha: 0.7),
+                borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
               ),
               child: const Icon(
                 Icons.zoom_in,
                 size: 16,
-                color: Colors.white,
+                color: AppTheme.viewerForeground,
               ),
             ),
           ],
@@ -93,22 +100,25 @@ class BookReaderPage extends StatelessWidget {
   /// 全屏图片查看器：InteractiveViewer 支持缩放与拖动。
   void _openViewer(BuildContext context, String source) {
     final Widget image = source.startsWith('assets/')
-        ? Image.asset(source, errorBuilder: (_, _, _) => const Icon(
-            Icons.broken_image_outlined,
-            color: Colors.white54,
-            size: 48,
-          ))
+        ? Image.asset(
+            source,
+            errorBuilder: (_, _, _) => const Icon(
+              Icons.broken_image_outlined,
+              color: AppTheme.viewerForeground,
+              size: 48,
+            ),
+          )
         : Image.network(
             source,
             errorBuilder: (_, _, _) => const Icon(
               Icons.broken_image_outlined,
-              color: Colors.white54,
+              color: AppTheme.viewerForeground,
               size: 48,
             ),
           );
     showDialog<void>(
       context: context,
-      barrierColor: Colors.black,
+      barrierColor: AppTheme.viewerBackground,
       builder: (dialogContext) => Stack(
         children: [
           Positioned.fill(
@@ -120,25 +130,28 @@ class BookReaderPage extends StatelessWidget {
             ),
           ),
           Positioned(
-            top: 8,
-            right: 8,
+            top: AppTheme.controlGap,
+            right: AppTheme.controlGap,
             child: SafeArea(
               child: IconButton(
                 tooltip: '关闭',
                 onPressed: () => Navigator.of(dialogContext).pop(),
-                icon: const Icon(Icons.close, color: Colors.white),
+                icon: const Icon(Icons.close, color: AppTheme.viewerForeground),
               ),
             ),
           ),
           const Positioned(
-            bottom: 16,
+            bottom: AppTheme.sectionGap,
             left: 0,
             right: 0,
             child: IgnorePointer(
               child: Text(
                 '双指缩放 / 拖动查看',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.white54, fontSize: 12),
+                style: TextStyle(
+                  color: AppTheme.viewerForeground,
+                  fontSize: 12,
+                ),
               ),
             ),
           ),

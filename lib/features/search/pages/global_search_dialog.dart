@@ -7,6 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/db/database.dart';
 import '../../../core/router.dart';
+import '../../../shared/breakpoints.dart';
+import '../../../shared/theme.dart';
 import '../../books/pages/book_detail_page.dart';
 import '../../books/pages/book_reader_page.dart';
 import '../../memos/pages/memo_edit_page.dart';
@@ -42,20 +44,20 @@ Future<void> showGlobalSearch(
   required List<GlobalSearchModule> modules,
   required ValueChanged<int> onModule,
 }) async {
-  final compact = MediaQuery.sizeOf(context).width < 700;
+  final compact = MediaQuery.sizeOf(context).width < AppBreakpoints.railMin;
   final selection = await showDialog<GlobalSearchSelection>(
     context: context,
-    barrierColor: Colors.black.withValues(alpha: 0.32),
+    barrierColor: Theme.of(context).colorScheme.scrim.withValues(alpha: 0.32),
     builder: (_) => compact
         ? Dialog.fullscreen(child: GlobalSearchPanel(modules: modules))
         : Dialog(
             alignment: const Alignment(0, -0.55),
             insetPadding: const EdgeInsets.symmetric(
-              horizontal: 24,
-              vertical: 48,
+              horizontal: AppTheme.gutter,
+              vertical: AppTheme.dialogInset,
             ),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 640, maxHeight: 560),
+              constraints: const BoxConstraints(maxWidth: 680, maxHeight: 620),
               child: GlobalSearchPanel(modules: modules),
             ),
           ),
@@ -101,12 +103,12 @@ Future<void> openGlobalSearchHit(
       final chapter = await db?.bookChaptersDao.byId(hit.id);
       if (chapter == null) {
         if (context.mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(const SnackBar(content: Text('章节已不存在')));
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('章节已不存在')));
         }
         return;
       }
+      if (!context.mounted) return;
       await navigator.push(
         MaterialPageRoute<void>(
           builder: (_) =>
@@ -213,6 +215,18 @@ class _GlobalSearchPanelState extends ConsumerState<GlobalSearchPanel> {
   }
 
   void _activate([GlobalSearchSelection? selection]) {
+    // 输入刚变、结果还是旧词的：先按新词查完再打开，不打开旧结果。
+    if (selection == null && (_debounce?.isActive ?? false)) {
+      _debounce!.cancel();
+      final revision = _revision;
+      unawaited(
+        _run(_controller.text, revision).then((_) {
+          if (mounted && revision == _revision) _activate();
+        }),
+      );
+      return;
+    }
+    if (selection == null && _loading) return;
     final items = _items;
     final chosen =
         selection ??
@@ -251,7 +265,9 @@ class _GlobalSearchPanelState extends ConsumerState<GlobalSearchPanel> {
     final result = _result;
     if (result != null) {
       for (final entry in result.grouped.entries) {
-        children.add(_SectionLabel('${entry.key.label} · ${entry.value.length}'));
+        children.add(
+          _SectionLabel('${entry.key.label} · ${entry.value.length}'),
+        );
         for (final hit in entry.value) {
           final index = flatIndex++;
           children.add(
@@ -288,7 +304,12 @@ class _GlobalSearchPanelState extends ConsumerState<GlobalSearchPanel> {
     } else {
       body = ListView(
         controller: _scrollController,
-        padding: const EdgeInsets.fromLTRB(8, 4, 8, 12),
+        padding: const EdgeInsets.fromLTRB(
+          AppTheme.controlGap,
+          AppTheme.smallGap,
+          AppTheme.controlGap,
+          AppTheme.panelGap,
+        ),
         children: children,
       );
     }
@@ -299,13 +320,20 @@ class _GlobalSearchPanelState extends ConsumerState<GlobalSearchPanel> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            padding: const EdgeInsets.fromLTRB(
+              AppTheme.sectionGap,
+              AppTheme.sectionGap,
+              AppTheme.sectionGap,
+              AppTheme.controlGap,
+            ),
             child: CallbackShortcuts(
               bindings: {
                 const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
                     _move(1),
                 const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
                     _move(-1),
+                const SingleActivator(LogicalKeyboardKey.escape): () =>
+                    Navigator.of(context).pop(),
               },
               child: TextField(
                 key: const ValueKey('global-search-field'),
@@ -321,7 +349,7 @@ class _GlobalSearchPanelState extends ConsumerState<GlobalSearchPanel> {
                       : '输入模块名快速跳转',
                   suffixIcon: _loading
                       ? const Padding(
-                          padding: EdgeInsets.all(12),
+                          padding: EdgeInsets.all(AppTheme.panelGap),
                           child: SizedBox.square(
                             dimension: 18,
                             child: CircularProgressIndicator(strokeWidth: 2),
@@ -339,7 +367,10 @@ class _GlobalSearchPanelState extends ConsumerState<GlobalSearchPanel> {
           Flexible(child: body),
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppTheme.sectionGap,
+              vertical: AppTheme.controlGap,
+            ),
             decoration: BoxDecoration(
               border: Border(top: BorderSide(color: scheme.outlineVariant)),
             ),
@@ -374,7 +405,12 @@ class _SectionLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+      padding: const EdgeInsets.fromLTRB(
+        AppTheme.panelGap,
+        AppTheme.panelGap,
+        AppTheme.panelGap,
+        AppTheme.smallGap,
+      ),
       child: Text(
         text,
         style: theme.textTheme.labelMedium?.copyWith(
@@ -458,7 +494,8 @@ TextSpan highlightTerms(String text, List<String> terms, ColorScheme scheme) {
     var bestLen = 0;
     for (final n in needles) {
       final i = lower.indexOf(n, cursor);
-      if (i >= 0 && (best < 0 || i < best || (i == best && n.length > bestLen))) {
+      if (i >= 0 &&
+          (best < 0 || i < best || (i == best && n.length > bestLen))) {
         best = i;
         bestLen = n.length;
       }
@@ -517,12 +554,12 @@ class _Message extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.all(32),
+      padding: const EdgeInsets.all(AppTheme.largeGap),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(icon, size: 36, color: color ?? scheme.onSurfaceVariant),
-          const SizedBox(height: 12),
+          const SizedBox(height: AppTheme.panelGap),
           Text(text, textAlign: TextAlign.center),
         ],
       ),

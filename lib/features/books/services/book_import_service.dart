@@ -123,6 +123,7 @@ class BookImportService {
       // validateStatus 允许 <400：3xx 会作为正常响应返回，须在此处跟随。
       final status = response.statusCode ?? 0;
       if (status >= 300 && status < 400) {
+        await _discard(response.data);
         final location = response.headers.value('location');
         if (location == null || location.isEmpty) {
           throw const BookImportException('重定向缺少目标地址');
@@ -131,8 +132,11 @@ class BookImportService {
         if (redirects > _maxRedirects) {
           throw const BookImportException('重定向次数过多');
         }
-        await _discard(response.data);
-        url = Uri.parse(url).resolve(location).toString();
+        try {
+          url = Uri.parse(url).resolve(location).toString();
+        } on FormatException {
+          throw const BookImportException('重定向目标地址无效');
+        }
         continue;
       }
       if (status >= 400) {
@@ -176,10 +180,11 @@ class BookImportService {
     return builder.takeBytes();
   }
 
+  /// 放弃响应体：直接取消订阅。drain 会把超大或无限响应完整下载一遍。
   static Future<void> _discard(ResponseBody? body) async {
     if (body == null) return;
     try {
-      await body.stream.drain<void>();
+      await body.stream.listen((_) {}, onError: (_) {}).cancel();
     } catch (_) {}
   }
 

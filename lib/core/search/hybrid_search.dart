@@ -160,23 +160,21 @@ class HybridSearchService {
 
     // 3) 合并排序：0.6 * FTS归一 + 0.6 * cos。
     final entries = <int, KbEntry>{for (final e in candidates) e.id: e};
-    final missingIds = cosine.keys
-        .where((id) => !entries.containsKey(id))
-        .toList();
+    if (categoryPath != null && cosine.isNotEmpty) {
+      final allowed = await _idsInCategory(categoryPath);
+      cosine.removeWhere((id, _) => !allowed.contains(id));
+    }
+    // 只有语义分的条目最多取前 limit 条即可保证结果完整，
+    // 避免把整库正文读进内存。
+    final semanticOnly =
+        cosine.keys.where((id) => !entries.containsKey(id)).toList()
+          ..sort((a, b) => cosine[b]!.compareTo(cosine[a]!));
+    final missingIds = semanticOnly.take(limit).toList();
     if (missingIds.isNotEmpty) {
       final rows = await (_db.select(
         _db.kbEntries,
       )..where((t) => t.id.isIn(missingIds))).get();
       entries.addEntries([for (final e in rows) MapEntry(e.id, e)]);
-    }
-    if (categoryPath != null) {
-      entries.removeWhere(
-        (_, entry) =>
-            entry.categoryPath != categoryPath &&
-            !entry.categoryPath.startsWith('$categoryPath/'),
-      );
-      ftsRaw.removeWhere((id, _) => !entries.containsKey(id));
-      cosine.removeWhere((id, _) => !entries.containsKey(id));
     }
     final hits = mergeScores(
       ftsRaw: ftsRaw,
@@ -188,6 +186,23 @@ class HybridSearchService {
       semanticUsed: semanticUsed,
       notice: notice,
     );
+  }
+
+  /// 分类及其子级下的条目 id（只查单列）。
+  Future<Set<int>> _idsInCategory(String categoryPath) async {
+    final t = _db.kbEntries;
+    final rows =
+        await (_db.selectOnly(t)
+              ..addColumns([t.id])
+              ..where(
+                t.categoryPath.equals(categoryPath) |
+                    t.categoryPath.like(
+                      '${_escapeLike(categoryPath)}/%',
+                      escapeChar: '\\',
+                    ),
+              ))
+            .get();
+    return {for (final row in rows) row.read(t.id)!};
   }
 
   /// bm25 加权检索，返回 (条目, bm25 原始负分)，按相关性升序。

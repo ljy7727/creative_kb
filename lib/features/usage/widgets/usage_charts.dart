@@ -1,24 +1,13 @@
 // 用量图表：模块占比环形图 + 模型柱状图。
-// 纯 CustomPaint 实现，不引第三方图表库（docs/04 T3）。
+// 纯 CustomPaint 实现，不引第三方图表库。
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 
-final _compact = NumberFormat.compact();
+import '../../../shared/theme.dart';
 
-const _palette = <Color>[
-  Color(0xFF00695C),
-  Color(0xFF3949AB),
-  Color(0xFFEF6C00),
-  Color(0xFFC2185B),
-  Color(0xFF2E7D32),
-  Color(0xFF1E88E5),
-  Color(0xFF7B1FA2),
-  Color(0xFF6D4C41),
-  Color(0xFF546E7A),
-  Color(0xFFF9A825),
-];
+final _compact = NumberFormat.compact();
 
 class _PieSlice {
   const _PieSlice({
@@ -44,10 +33,10 @@ class UsagePieChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final slices = _slicesOf(data);
+    final slices = _slicesOf(data, AppTheme.chartPalette(context));
     if (slices.isEmpty) {
       return SizedBox(
-        height: 180,
+        height: 72,
         child: Center(child: Text('暂无数据', style: theme.textTheme.bodySmall)),
       );
     }
@@ -67,11 +56,11 @@ class UsagePieChart extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: AppTheme.panelGap),
         ...[
           for (final slice in slices)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 2),
+              padding: const EdgeInsets.symmetric(vertical: AppTheme.tinyGap),
               child: Row(
                 children: [
                   Container(
@@ -82,7 +71,7 @@ class UsagePieChart extends StatelessWidget {
                       shape: BoxShape.circle,
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: AppTheme.controlGap),
                   Expanded(
                     child: Text(
                       slice.label,
@@ -105,7 +94,7 @@ class UsagePieChart extends StatelessWidget {
     );
   }
 
-  static List<_PieSlice> _slicesOf(Map<String, int> data) {
+  static List<_PieSlice> _slicesOf(Map<String, int> data, List<Color> palette) {
     final entries = data.entries.where((e) => e.value > 0).toList()
       ..sort((a, b) => b.value.compareTo(a.value));
     final total = entries.fold<int>(0, (sum, e) => sum + e.value);
@@ -116,7 +105,7 @@ class UsagePieChart extends StatelessWidget {
           label: entries[i].key,
           value: entries[i].value,
           fraction: entries[i].value / total,
-          color: _palette[i % _palette.length],
+          color: palette[i % palette.length],
         ),
     ];
   }
@@ -194,7 +183,7 @@ class UsageBarChart extends StatelessWidget {
     final bars = _barsOf(data, maxBars);
     if (bars.isEmpty) {
       return SizedBox(
-        height: 220,
+        height: 72,
         child: Center(child: Text('暂无数据', style: theme.textTheme.bodySmall)),
       );
     }
@@ -264,7 +253,7 @@ class _BarPainter extends CustomPainter {
     final barWidth = math.min(slot * 0.6, 48.0);
     final fill = Paint()..color = barColor;
     final baseline = Paint()
-      ..color = labelStyle.color ?? const Color(0x66000000)
+      ..color = labelStyle.color ?? barColor
       ..strokeWidth = 1
       ..style = PaintingStyle.stroke;
     canvas.drawLine(
@@ -286,8 +275,8 @@ class _BarPainter extends CustomPainter {
       canvas.drawRRect(
         RRect.fromRectAndCorners(
           rect,
-          topLeft: const Radius.circular(4),
-          topRight: const Radius.circular(4),
+          topLeft: const Radius.circular(AppTheme.radiusChart),
+          topRight: const Radius.circular(AppTheme.radiusChart),
         ),
         fill,
       );
@@ -297,6 +286,7 @@ class _BarPainter extends CustomPainter {
         cx,
         rect.top - valueArea,
         valueStyle,
+        maxWidth: slot * 0.96,
       );
       _drawText(
         canvas,

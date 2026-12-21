@@ -329,11 +329,22 @@ class BackupService {
       // 操作前自动备份当前数据（docs/02 模块E）。
       final backup = await exportTo(exportsDir);
 
+      if (memosDir != null) _relocateMemoImages(validating, memosDir!);
+
+      // 连续导入时先清掉上一次的全部暂存，避免不同备份的库/密钥/Schema 混用。
+      final staged = File('${dbFile.path}.imported');
+      if (staged.existsSync()) await staged.delete();
+      final stagedSchemas = _stagedSchemasDir(schemasDir);
+      if (stagedSchemas.existsSync()) {
+        await stagedSchemas.delete(recursive: true);
+      }
+      if (importedKey != null) {
+        await box!.stagePendingKey(importedKey);
+      } else {
+        await box?.clearPendingKey();
+      }
+
       if (schemaEntries.isNotEmpty) {
-        final stagedSchemas = _stagedSchemasDir(schemasDir);
-        if (stagedSchemas.existsSync()) {
-          await stagedSchemas.delete(recursive: true);
-        }
         await stagedSchemas.create(recursive: true);
         for (final entry in schemaEntries) {
           final out = File(p.join(stagedSchemas.path, p.basename(entry.name)));
@@ -353,13 +364,43 @@ class BackupService {
         }
       }
 
-      final staged = File('${dbFile.path}.imported');
-      if (staged.existsSync()) await staged.delete();
+      // 最后一步才放上库文件：它的存在即代表本次导入已完整暂存。
       await validating.rename(staged.path);
-      if (importedKey != null) await box!.stagePendingKey(importedKey);
       return backup;
     } finally {
       if (validating.existsSync()) await validating.delete();
+    }
+  }
+
+  /// 备忘录图片在库中存绝对路径：换设备或换用户名后路径失效，
+  /// 导入时统一改指向本机的 [imagesDir]。
+  static void _relocateMemoImages(File file, Directory imagesDir) {
+    final db = sql.sqlite3.open(file.path);
+    try {
+      final hasMemos = db.select(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='memos'",
+      );
+      if (hasMemos.isEmpty) return;
+      for (final row in db.select('SELECT id, images FROM memos')) {
+        final Object? decoded;
+        try {
+          decoded = jsonDecode('${row['images']}');
+        } on FormatException {
+          continue;
+        }
+        if (decoded is! List || decoded.isEmpty) continue;
+        // p.windows 同时识别两种分隔符，可解析任一平台导出的路径。
+        final moved = [
+          for (final path in decoded)
+            p.join(imagesDir.path, p.windows.basename('$path')),
+        ];
+        db.execute('UPDATE memos SET images = ? WHERE id = ?', [
+          jsonEncode(moved),
+          row['id'],
+        ]);
+      }
+    } finally {
+      db.close();
     }
   }
 
@@ -414,6 +455,25 @@ class BackupService {
 
   static const _sideSuffixes = ['', '-wal', '-shm', '-journal'];
 
+  /// 「新库已换入、主密钥尚未处理」的标记，跨启动保留，
+  /// 防止安全存储临时失败后把待生效密钥误当作废弃数据删除。
+  static File _appliedMarker(File dbFile) =>
+      File('${dbFile.path}.import-applied');
+
+  /// 暂存库仍在等待换入。
+  static bool hasStagedImport(File dbFile) =>
+      File('${dbFile.path}.imported').existsSync();
+
+  /// 新库已换入，但主密钥还没处理完。
+  static bool isImportUnfinished(File dbFile) =>
+      !hasStagedImport(dbFile) && _appliedMarker(dbFile).existsSync();
+
+  /// 主密钥处理完毕后清除标记。
+  static Future<void> finishImport(File dbFile) async {
+    final marker = _appliedMarker(dbFile);
+    if (marker.existsSync()) await marker.delete();
+  }
+
   /// 启动入口调用（main.dart，打开数据库前）：存在待换入的 app.db.imported 时，
   /// 先把当前库连同 WAL/SHM 改名为 `app.db.bak*`（保留导入前及导入后未重启期间的写入），
   /// 再换入新库；暂存的 schemas 同样换入并保留 `schemas.bak`。返回是否发生了替换。
@@ -423,17 +483,31 @@ class BackupService {
   }) async {
     final staged = File('${dbFile.path}.imported');
     if (!staged.existsSync()) return false;
-    for (final suffix in _sideSuffixes) {
-      final old = File('${dbFile.path}.bak$suffix');
-      if (old.existsSync()) await old.delete();
-    }
-    for (final suffix in _sideSuffixes) {
-      final current = File('${dbFile.path}$suffix');
-      if (current.existsSync()) {
-        await current.rename('${dbFile.path}.bak$suffix');
+    // 当前库不在，说明上次换入中途退出，.bak 就是用户原库，不能删。
+    if (dbFile.existsSync()) {
+      for (final suffix in _sideSuffixes) {
+        final old = File('${dbFile.path}.bak$suffix');
+        if (old.existsSync()) await old.delete();
       }
     }
-    await staged.rename(dbFile.path);
+    final moved = <String>[];
+    try {
+      for (final suffix in _sideSuffixes) {
+        final current = File('${dbFile.path}$suffix');
+        if (current.existsSync()) {
+          await current.rename('${dbFile.path}.bak$suffix');
+          moved.add(suffix);
+        }
+      }
+      await _appliedMarker(dbFile).writeAsString('', flush: true);
+      await staged.rename(dbFile.path);
+    } catch (_) {
+      // 换入失败：把原库放回，否则随后会新建一个空库。
+      for (final suffix in moved) {
+        await File('${dbFile.path}.bak$suffix').rename('${dbFile.path}$suffix');
+      }
+      rethrow;
+    }
 
     if (schemasDir != null) {
       final stagedSchemas = _stagedSchemasDir(schemasDir);
@@ -452,6 +526,7 @@ class BackupService {
     File dbFile, {
     Directory? schemasDir,
   }) async {
+    await finishImport(dbFile);
     if (!File('${dbFile.path}.bak').existsSync()) return;
     for (final suffix in _sideSuffixes) {
       final current = File('${dbFile.path}$suffix');
@@ -468,19 +543,6 @@ class BackupService {
         await backup.rename(schemasDir.path);
       }
     }
-  }
-
-  /// 列出 exports/ 下已有导出包（新的在前）。
-  Future<List<File>> listExported() async {
-    if (!exportsDir.existsSync()) return const [];
-    final files =
-        exportsDir
-            .listSync()
-            .whereType<File>()
-            .where((f) => f.path.toLowerCase().endsWith('.zip'))
-            .toList()
-          ..sort((a, b) => b.path.compareTo(a.path));
-    return files;
   }
 }
 

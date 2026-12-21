@@ -118,32 +118,42 @@ class _PromptGeneratePageState extends ConsumerState<PromptGeneratePage> {
     }
   }
 
+  /// 防止双击「保存」重复写入。
+  bool _saving = false;
+
   Future<void> _save() async {
-    final drafts = _drafts;
-    if (drafts == null ||
-        _selectedDraft < 0 ||
-        _selectedDraft >= drafts.length) {
-      return;
+    if (_saving) return;
+    _saving = true;
+    try {
+      final drafts = _drafts;
+      if (drafts == null ||
+          _selectedDraft < 0 ||
+          _selectedDraft >= drafts.length) {
+        return;
+      }
+      final title = _titleController.text.trim();
+      if (title.isEmpty) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('请先填写标题')));
+        return;
+      }
+      final messenger = ScaffoldMessenger.of(context);
+      final navigator = Navigator.of(context);
+      final category = _categoryController.text.trim();
+      await ref
+          .read(promptRepositoryProvider)
+          .create(
+            title: title,
+            type: _type,
+            body: drafts[_selectedDraft].body,
+            category: category.isEmpty ? null : category,
+          );
+      if (!mounted) return;
+      navigator.pop();
+      messenger.showSnackBar(const SnackBar(content: Text('已保存到提示词库')));
+    } finally {
+      _saving = false;
     }
-    final title = _titleController.text.trim();
-    if (title.isEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('请先填写标题')));
-      return;
-    }
-    final messenger = ScaffoldMessenger.of(context);
-    final navigator = Navigator.of(context);
-    final category = _categoryController.text.trim();
-    await ref
-        .read(promptRepositoryProvider)
-        .create(
-          title: title,
-          type: _type,
-          body: drafts[_selectedDraft].body,
-          category: category.isEmpty ? null : category,
-        );
-    navigator.pop();
-    messenger.showSnackBar(const SnackBar(content: Text('已保存到提示词库')));
   }
 
   @override

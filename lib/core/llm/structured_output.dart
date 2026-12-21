@@ -274,6 +274,8 @@ class StructuredSuccess<T> extends StructuredResult<T> {
 
   /// 模型原始输出（含围栏），排查用。
   final String rawText;
+
+  /// 最后一次请求的用量；含重试的累计值请用 request 的 onUsage。
   final UsageInfo usage;
 }
 
@@ -291,7 +293,7 @@ class StructuredFailure<T> extends StructuredResult<T> {
   final int attempts;
 }
 
-/// 统一结构化输出口（docs/04 T4 约定接口名：`StructuredOutput.request<T>`）。
+/// 统一结构化输出口。
 class StructuredOutput {
   StructuredOutput({required this.client, this.maxRetries = 2});
 
@@ -308,6 +310,7 @@ class StructuredOutput {
   /// LlmException（计入任务级网络重试，与本校验重试相互独立）。
   ///
   /// [onDelta] 只在首次尝试时回调，重试修正不重复推送流式文本。
+  /// [onUsage] 每次请求返回后回调一次（含校验失败的尝试），供调用方累计记账。
   Future<StructuredResult<T>> request<T>({
     required ProviderConfig provider,
     required String model,
@@ -316,6 +319,7 @@ class StructuredOutput {
     required T Function(Map<String, dynamic> json) decode,
     IntensityParams? intensity,
     void Function(String delta)? onDelta,
+    void Function(UsageInfo usage)? onUsage,
   }) async {
     final p = intensity?.toChatParams();
     var convo = List<ChatMessage>.of(messages);
@@ -334,6 +338,7 @@ class StructuredOutput {
         extra: p?.extra,
         onDelta: attempt == 0 ? onDelta : null,
       );
+      onUsage?.call(result.usage);
       lastRaw = result.content;
       violations = _check(lastRaw, schema);
       if (violations.isEmpty) {

@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import '../../../core/db/database.dart';
 
-/// 嵌入模型选择设置 key（本模块自管；app_setting_keys.dart 为骨架定稿不改）。
+/// 嵌入模型选择设置 key。
 /// 值为 JSON：`{"providerId":int,"model":str}`。设置页据此提供「向量化模型」下拉。
 const kbEmbeddingModelSettingKey = 'kb.embedding_model';
 

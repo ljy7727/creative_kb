@@ -19,8 +19,6 @@ class PasswordField {
       value: '${raw['value'] ?? ''}',
     );
   }
-
-  bool get isBlank => label.trim().isEmpty && value.trim().isEmpty;
 }
 
 /// 字段数组 ⇄ JSON（损坏/非法按空数组处理）。
@@ -28,10 +26,7 @@ List<PasswordField> decodeFieldsJson(String json) {
   try {
     final decoded = jsonDecode(json);
     if (decoded is List) {
-      return [
-        for (final item in decoded)
-          ?PasswordField.tryParse(item),
-      ];
+      return [for (final item in decoded) ?PasswordField.tryParse(item)];
     }
   } catch (_) {
     // 损坏按空处理。

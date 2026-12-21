@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/db/database.dart';
+import '../../../shared/theme.dart';
 import '../providers/books_providers.dart';
 
 class BookEditPage extends ConsumerStatefulWidget {
@@ -79,7 +80,7 @@ class _BookEditPageState extends ConsumerState<BookEditPage> {
         title: Text(widget.book == null ? '新建书籍' : '编辑书籍信息'),
         actions: [
           Padding(
-            padding: const EdgeInsets.only(right: 12, left: 4),
+            padding: AppTheme.actionPadding,
             child: FilledButton(
               onPressed: _saving ? null : _save,
               child: Text(_saving ? '保存中…' : '保存'),
@@ -91,7 +92,8 @@ class _BookEditPageState extends ConsumerState<BookEditPage> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 700),
           child: ListView(
-            padding: const EdgeInsets.all(16),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: AppTheme.scrollPadding(context),
             children: [
               TextField(
                 controller: _titleController,
@@ -100,7 +102,7 @@ class _BookEditPageState extends ConsumerState<BookEditPage> {
                   border: OutlineInputBorder(),
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: AppTheme.panelGap),
               TextField(
                 controller: _authorController,
                 decoration: const InputDecoration(

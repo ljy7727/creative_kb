@@ -36,7 +36,7 @@ class AppSeeder {
     }
   }
 
-  /// 默认设置项（docs/02 A5/D2/A6；update.repo 为占位，待用户配置）。
+  /// 默认设置项（docs/02 A5/D2/A6）。
   Future<void> seedDefaultSettings() async {
     await _setIfAbsent(AppSettingKeys.singleTaskMaxTokens, '8192');
     await _setIfAbsent(AppSettingKeys.dailyMaxTokens, '2000000');

@@ -5,17 +5,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/db/database.dart';
 import '../../../core/router.dart';
+import '../../../shared/theme.dart';
 import '../models/kb_schema.dart';
 
 /// 可信度语义（docs/02 D4：结果列表带可信度色点）。
 Color credibilityColor(BuildContext context, Credibility? credibility) {
   switch (credibility) {
     case Credibility.high:
-      return Colors.green.shade600;
+      return AppTheme.success(context);
     case Credibility.mid:
-      return Colors.orange.shade600;
+      return AppTheme.warning(context);
     case Credibility.low:
-      return Colors.red.shade600;
+      return Theme.of(context).colorScheme.error;
     case null:
       return Theme.of(context).colorScheme.outline;
   }
@@ -54,7 +55,7 @@ class CredibilityBadge extends StatelessWidget {
             shape: BoxShape.circle,
           ),
         ),
-        const SizedBox(width: 4),
+        const SizedBox(width: AppTheme.smallGap),
         Text(
           credibilityLabel(credibility),
           style: theme.textTheme.labelSmall?.copyWith(
@@ -68,9 +69,15 @@ class CredibilityBadge extends StatelessWidget {
 
 /// 条目列表瓦片：标题 / 分类 / 摘要两行 / 标签 / 可信度色点（docs/02 D4）。
 class KbEntryTile extends StatelessWidget {
-  const KbEntryTile({super.key, required this.entry, this.onTap});
+  const KbEntryTile({
+    super.key,
+    required this.entry,
+    this.selected = false,
+    this.onTap,
+  });
 
   final KbEntry entry;
+  final bool selected;
   final VoidCallback? onTap;
 
   List<String> get _tags {
@@ -93,15 +100,18 @@ class KbEntryTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Card(
-      margin: const EdgeInsets.only(bottom: 10),
       child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        selected: selected,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: AppTheme.panelGap,
+          vertical: AppTheme.smallGap,
+        ),
         leading: Tooltip(
           message: credibilityLabel(entry.credibility),
           child: Container(
             width: 10,
             height: 10,
-            margin: const EdgeInsets.only(top: 6),
+            margin: const EdgeInsets.only(top: AppTheme.smallGap),
             decoration: BoxDecoration(
               color: credibilityColor(context, entry.credibility),
               shape: BoxShape.circle,
@@ -117,7 +127,7 @@ class KbEntryTile extends StatelessWidget {
         subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const SizedBox(height: 2),
+            const SizedBox(height: AppTheme.tinyGap),
             Text(
               entry.categoryPath,
               maxLines: 1,
@@ -128,21 +138,20 @@ class KbEntryTile extends StatelessWidget {
             ),
             if (_tags.isNotEmpty)
               Padding(
-                padding: const EdgeInsets.only(top: 8),
+                padding: const EdgeInsets.only(top: AppTheme.controlGap),
                 child: Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
+                  spacing: AppTheme.smallGap,
+                  runSpacing: AppTheme.smallGap,
                   children: [
                     for (final tag in _tags)
                       Container(
                         constraints: const BoxConstraints(maxWidth: 160),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
+                        padding: AppTheme.badgePadding,
                         decoration: BoxDecoration(
                           color: theme.colorScheme.surfaceContainerHighest,
-                          borderRadius: BorderRadius.circular(6),
+                          borderRadius: BorderRadius.circular(
+                            AppTheme.radiusSmall,
+                          ),
                         ),
                         child: Text(
                           '#$tag',
@@ -156,7 +165,7 @@ class KbEntryTile extends StatelessWidget {
               ),
             if (entry.summary.isNotEmpty)
               Padding(
-                padding: const EdgeInsets.only(top: 2),
+                padding: const EdgeInsets.only(top: AppTheme.tinyGap),
                 child: Text(
                   entry.summary,
                   maxLines: 2,
@@ -192,8 +201,8 @@ class RelatedEntriesChips extends ConsumerWidget {
       return Text('暂无关联条目', style: Theme.of(context).textTheme.bodySmall);
     }
     return Wrap(
-      spacing: 6,
-      runSpacing: 6,
+      spacing: AppTheme.smallGap,
+      runSpacing: AppTheme.smallGap,
       children: [
         for (final entry in linked)
           ActionChip(
@@ -207,7 +216,7 @@ class RelatedEntriesChips extends ConsumerWidget {
             avatar: Icon(
               Icons.link_off,
               size: 16,
-              color: Colors.orange.shade700,
+              color: AppTheme.warning(context),
             ),
             label: Text('$name（待创建）'),
             visualDensity: VisualDensity.compact,
@@ -259,12 +268,16 @@ class KbSchemaFieldEditor extends StatelessWidget {
             ? controller!.text
             : null;
         return DropdownButtonFormField<String>(
+          isExpanded: true,
           initialValue: current,
           decoration: decoration('枚举'),
           items: [
             const DropdownMenuItem(value: '', child: Text('（未填写）')),
             for (final option in field.options)
-              DropdownMenuItem(value: option, child: Text(option)),
+              DropdownMenuItem(
+                value: option,
+                child: Text(option, overflow: TextOverflow.ellipsis),
+              ),
           ],
           onChanged: (value) => controller!.text = value ?? '',
         );

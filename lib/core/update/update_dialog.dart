@@ -16,6 +16,7 @@ import 'update_checker.dart';
 Future<void> showUpdateDialog(BuildContext context, UpdateCheckResult result) {
   return showDialog<void>(
     context: context,
+    barrierDismissible: false,
     builder: (_) => _UpdateDialog(result: result),
   );
 }
@@ -33,6 +34,13 @@ class _UpdateDialogState extends State<_UpdateDialog> {
   bool _downloading = false;
   double? _progress;
   String? _error;
+  CancelToken? _cancelToken;
+
+  @override
+  void dispose() {
+    _cancelToken?.cancel();
+    super.dispose();
+  }
 
   bool get _isAndroid => UpdateChecker.isAndroidPlatform;
 
@@ -58,8 +66,17 @@ class _UpdateDialogState extends State<_UpdateDialog> {
       _progress = null;
       _error = null;
     });
+    final cancelToken = _cancelToken = CancelToken();
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 20),
+        receiveTimeout: const Duration(minutes: 10),
+      ),
+    );
     try {
-      if (!UpdateChecker.isTrustedDownloadUrl(url)) {
+      final shaUrl = widget.result.apkSha256Url;
+      if (!UpdateChecker.isTrustedDownloadUrl(url) ||
+          (shaUrl != null && !UpdateChecker.isTrustedDownloadUrl(shaUrl))) {
         throw const FormatException('下载地址不受信任');
       }
       final dir = await getTemporaryDirectory();
@@ -67,18 +84,12 @@ class _UpdateDialogState extends State<_UpdateDialog> {
           'creative_kb-${widget.result.latestVersion ?? 'update'}.apk';
       final path = '${dir.path}/$fileName';
       final part = File('$path.part');
-      final dio = Dio(
-        BaseOptions(
-          connectTimeout: const Duration(seconds: 20),
-          receiveTimeout: const Duration(minutes: 10),
-        ),
-      );
       // 有校验文件时先取期望摘要；取不到格式正确的摘要视为失败。
       String? expected;
-      final shaUrl = widget.result.apkSha256Url;
       if (shaUrl != null) {
         final text = await dio.get<String>(
           shaUrl,
+          cancelToken: cancelToken,
           options: Options(responseType: ResponseType.plain),
         );
         expected = UpdateChecker.parseSha256(text.data ?? '');
@@ -90,6 +101,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
       await dio.download(
         url,
         part.path,
+        cancelToken: cancelToken,
         onReceiveProgress: (received, total) {
           if (!mounted) return;
           setState(() => _progress = total > 0 ? received / total : null);
@@ -105,6 +117,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
       final target = File(path);
       if (target.existsSync()) await target.delete();
       await part.rename(path);
+      if (!mounted) return;
       final opened = await OpenFilex.open(path);
       if (!mounted) return;
       if (opened.type == ResultType.done) {
@@ -115,6 +128,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
     } catch (e) {
       if (mounted) setState(() => _error = '下载失败：$e');
     } finally {
+      dio.close(force: true);
       if (mounted) setState(() => _downloading = false);
     }
   }
@@ -124,6 +138,18 @@ class _UpdateDialogState extends State<_UpdateDialog> {
     final theme = Theme.of(context);
     final result = widget.result;
     final notes = result.releaseNotes?.trim() ?? '';
+    return PopScope(
+      canPop: !_downloading,
+      child: _buildDialog(context, theme, result, notes),
+    );
+  }
+
+  Widget _buildDialog(
+    BuildContext context,
+    ThemeData theme,
+    UpdateCheckResult result,
+    String notes,
+  ) {
     return AlertDialog(
       title: Text('发现新版本 ${result.tagName ?? ''}'),
       content: SizedBox(

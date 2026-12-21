@@ -12,7 +12,7 @@ abstract final class AppSettingKeys {
   /// 资料库「极速入库模式」开关，默认关（docs/02 D2）。
   static const quickIngest = 'kb.quick_ingest';
 
-  /// 更新检查仓库 owner/repo，默认占位（docs/02 A6）。
+  /// 更新检查仓库 owner/repo（docs/02 A6）。
   static const updateRepo = 'update.repo';
 
   /// 启动时自动检查更新，默认开。

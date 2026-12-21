@@ -1,4 +1,4 @@
-// 数据库表结构定稿（docs/01 第三节）。后续任务禁止改动本文件。
+// 数据库表结构（docs/01 第三节）。改动须同步递增 schemaVersion 并补迁移。
 // 约定：JSON 类字段（tags/extra/params/aiMeta/payload 等）存原始字符串，
 // 序列化/反序列化由上层模块负责；受约束的文本列用 textEnum 存枚举名。
 import 'package:drift/drift.dart';
@@ -296,5 +296,3 @@ class BookChapters extends Table {
   TextColumn get content => text().withDefault(const Constant(''))();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
 }
-
-

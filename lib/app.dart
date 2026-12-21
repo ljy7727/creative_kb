@@ -3,10 +3,11 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/router.dart';
+import 'features/fragments/pages/fragment_detail_page.dart';
 import 'features/kb/pages/kb_entry_detail_page.dart';
 import 'features/kb/pages/kb_ingest_wizard_page.dart';
 import 'features/kb/pages/kb_search_page.dart';
-import 'features/fragments/pages/fragment_detail_page.dart';
+import 'features/kb/providers/kb_providers.dart';
 import 'features/prompts/pages/prompt_detail_page.dart';
 import 'features/prompts/pages/prompt_generate_page.dart';
 import 'features/prompts/pages/prompt_optimize_page.dart';
@@ -23,6 +24,8 @@ class CreativeKbApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // 启动即注册向量化处理器，上次未跑完的任务可自动继续。
+    ref.watch(kbQueueBridgeProvider);
     final themeMode = ref.watch(themeModeProvider).value ?? ThemeMode.system;
     return MaterialApp(
       title: '创作知识库',
@@ -43,7 +46,7 @@ class CreativeKbApp extends ConsumerWidget {
   }
 }
 
-/// 命名路由 → 真实页面接线（docs/04 T7 路由全连通）。
+/// 命名路由 → 真实页面接线。
 /// 参数约定见 [RouteArgs]；参数不合法走 [ArgumentError]（开发期即暴露）。
 Route<dynamic>? onGenerateRoute(RouteSettings settings) {
   switch (settings.name) {

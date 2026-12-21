@@ -30,9 +30,6 @@ class BookChaptersDao extends DatabaseAccessor<AppDatabase>
   Future<void> deleteById(int id) =>
       (delete(bookChapters)..where((t) => t.id.equals(id))).go();
 
-  Future<void> deleteByBook(int bookId) =>
-      (delete(bookChapters)..where((t) => t.bookId.equals(bookId))).go();
-
   /// 追加章节时取下一个下标。
   Future<int> nextIndex(int bookId) async {
     final rows = await (select(

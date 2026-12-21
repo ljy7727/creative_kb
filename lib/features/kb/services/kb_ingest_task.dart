@@ -148,6 +148,8 @@ class KbIngestTask {
     var user = baseUser;
     var inputTokens = 0;
     var outputTokens = 0;
+    var providerName = '-';
+    var model = '-';
     String? lastError;
     var attempts = 0;
     const maxAttempts = 3; // 首次 + 重试 ≤2
@@ -168,6 +170,8 @@ class KbIngestTask {
       }
       inputTokens += completion.inputTokens;
       outputTokens += completion.outputTokens;
+      providerName = completion.providerName;
+      model = completion.model;
       try {
         final result = KbIngestParser.parse(completion.text);
         await _db.taskQueueDao.markFinished(
@@ -216,8 +220,8 @@ class KbIngestTask {
       error: lastError,
     );
     await _logUsage(
-      providerName: '-',
-      model: '-',
+      providerName: providerName,
+      model: model,
       presetCode: intensity.code,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
@@ -306,7 +310,7 @@ $namesDesc''';
     required UsageStatus status,
     String? error,
   }) async {
-    final cost = status == UsageStatus.ok && model != '-'
+    final cost = model != '-' && inputTokens + outputTokens > 0
         ? await CostEstimator(_db).estimate(
             modelId: model,
             inputTokens: inputTokens,

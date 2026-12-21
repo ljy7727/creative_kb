@@ -5,21 +5,20 @@ part of '../database.dart';
 class BooksDao extends DatabaseAccessor<AppDatabase> with _$BooksDaoMixin {
   BooksDao(super.db);
 
-  Stream<List<BookRow>> watchAll() => (select(
-    books,
-  )..orderBy([(t) => OrderingTerm.desc(t.updatedAt)])).watch();
+  Stream<List<BookRow>> watchAll() =>
+      (select(books)..orderBy([(t) => OrderingTerm.desc(t.updatedAt)])).watch();
 
-  Future<List<BookRow>> getAll() => (select(
-    books,
-  )..orderBy([(t) => OrderingTerm.desc(t.updatedAt)])).get();
+  Future<List<BookRow>> getAll() =>
+      (select(books)..orderBy([(t) => OrderingTerm.desc(t.updatedAt)])).get();
 
   Future<BookRow?> byId(int id) =>
       (select(books)..where((t) => t.id.equals(id))).getSingleOrNull();
 
   Future<BookRow?> byBuiltinKey(String key) => key.isEmpty
       ? Future.value(null)
-      : (select(books)..where((t) => t.builtinKey.equals(key)))
-            .getSingleOrNull();
+      : (select(
+          books,
+        )..where((t) => t.builtinKey.equals(key))).getSingleOrNull();
 
   Future<int> add(BooksCompanion entry) => into(books).insert(entry);
 

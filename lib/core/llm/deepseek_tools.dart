@@ -127,7 +127,9 @@ class DeepSeekToolsClient {
       );
       _ensureOk(response, '抓取');
       final data = response.data;
-      if (data is! Map) return const DeepSeekFetchResult(title: '', content: '');
+      if (data is! Map) {
+        return const DeepSeekFetchResult(title: '', content: '');
+      }
       return DeepSeekFetchResult(
         title: _str(data['title']),
         content: _str(data['content']),

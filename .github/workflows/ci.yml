@@ -1,4 +1,4 @@
-# CI（docs/03 第三节）：push / PR → analyze + test
+# CI（docs/03 第三节）：push / PR → 格式 + 静态分析 + 测试
 name: CI
 
 on:
@@ -18,5 +18,6 @@ jobs:
           channel: stable
 
       - run: flutter pub get
+      - run: dart format --output=none --set-exit-if-changed lib test
       - run: flutter analyze
       - run: flutter test

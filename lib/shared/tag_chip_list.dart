@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'theme.dart';
+
 /// 只读标签 chips：超过 [maxVisible] 折叠为「+N」。各列表页复用。
 class TagChipList extends StatelessWidget {
   const TagChipList({
@@ -7,8 +9,8 @@ class TagChipList extends StatelessWidget {
     required this.tags,
     this.maxVisible = 6,
     this.onTagTap,
-    this.spacing = 6,
-    this.runSpacing = 6,
+    this.spacing = AppTheme.controlGap,
+    this.runSpacing = AppTheme.controlGap,
   });
 
   final List<String> tags;

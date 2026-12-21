@@ -8,8 +8,9 @@ import 'package:drift/drift.dart';
 
 import '../db/app_setting_keys.dart';
 import '../db/database.dart';
-import '../tasks/cost_estimator.dart';
 import '../storage/secure_keys.dart';
+import '../tasks/cost_estimator.dart';
+import 'providers.dart';
 
 /// OCR 失败（面向用户的提示）。
 class VisionOcrException implements Exception {
@@ -52,6 +53,8 @@ class VisionOcrService {
           ),
       _secureKeys = secureKeys ?? SecureKeys();
 
+  static const maxImageBytes = 10 * 1024 * 1024;
+
   final AppDatabase _db;
   final Dio _dio;
   final SecureKeys _secureKeys;
@@ -72,6 +75,10 @@ class VisionOcrService {
     if (imageBytes.isEmpty) {
       throw const VisionOcrException('图片内容为空，请重新选择');
     }
+    // base64 后约 1.33 倍并整体进内存，过大图片在手机上易卡死。
+    if (imageBytes.length > maxImageBytes) {
+      throw const VisionOcrException('图片超过 10MB，请压缩或截取局部后再识别');
+    }
     final picked = await _pickVisionModel();
     if (picked == null) {
       throw const VisionOcrException(
@@ -82,6 +89,9 @@ class VisionOcrService {
     if (apiKey == null || apiKey.isEmpty) {
       throw VisionOcrException('未找到厂商「${picked.$1.name}」的 API Key，请到设置中重新保存');
     }
+
+    final urlIssue = validateProviderBaseUrl(picked.$1.baseUrl);
+    if (urlIssue != null) throw VisionOcrException('识别失败：$urlIssue');
 
     // 额度防护（与其它 AI 任务同语义）。
     final settings = await _db.appSettingsDao.getAll();
@@ -190,12 +200,8 @@ class VisionOcrService {
     } on DioException catch (e) {
       // Dio messages may include request headers or upstream response content.
       final code = e.response?.statusCode;
-      final error = code == 401 || code == 403
-          ? '识别失败：API Key 无效或无权限（HTTP $code）'
-          : code == 429
-          ? '识别失败：请求过于频繁，请稍后重试'
-          : code != null
-          ? '识别请求失败：HTTP $code'
+      final error = code != null
+          ? _statusMessage(code)
           : '识别请求失败：网络错误（${e.type.name}）';
       await _logUsage(
         providerName: picked.$1.name,
@@ -248,8 +254,14 @@ class VisionOcrService {
   void _ensureOk(Response<Object> response) {
     final code = response.statusCode ?? 0;
     if (code >= 200 && code < 300) return;
-    throw VisionOcrException('识别失败：HTTP $code');
+    throw VisionOcrException(_statusMessage(code));
   }
+
+  static String _statusMessage(int code) => switch (code) {
+    401 || 403 => '识别失败：API Key 无效或无权限（HTTP $code）',
+    429 => '识别失败：请求过于频繁，请稍后重试',
+    _ => '识别失败：HTTP $code',
+  };
 
   Future<void> _logUsage({
     required String providerName,

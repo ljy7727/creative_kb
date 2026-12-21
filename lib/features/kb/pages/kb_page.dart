@@ -2,15 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/router.dart';
+import '../../../shared/breakpoints.dart';
 import '../../../shared/empty_state.dart';
+import '../../../shared/theme.dart';
+import '../../../shared/workspace_frame.dart';
 import '../../../shared/workspace_header.dart';
-import '../services/kb_providers.dart';
+import '../providers/kb_providers.dart';
 import '../widgets/category_tree.dart';
 import '../widgets/kb_widgets.dart';
+import 'kb_entry_detail_page.dart';
 import 'kb_research_page.dart';
 
-/// 模块3 创作资料库首页（docs/02 D4）：
-/// 宽屏 = 左分类树 + 右条目列表双栏；窄屏 = 列表 + 底部弹层选分类。
 class KbPage extends ConsumerStatefulWidget {
   const KbPage({super.key});
 
@@ -23,6 +25,8 @@ class _KbPageState extends ConsumerState<KbPage> {
   String? _selectedCategory;
   String _keyword = '';
   _EntrySort _sort = _EntrySort.updated;
+  int? _selectedEntryId;
+  bool _detailDirty = false;
 
   @override
   void dispose() {
@@ -51,7 +55,18 @@ class _KbPageState extends ConsumerState<KbPage> {
         .push(MaterialPageRoute<void>(builder: (_) => const KbResearchPage()));
   }
 
-  void _openEntry(int entryId) => navigateToKbEntry(context, entryId);
+  GlobalKey _detailKey = GlobalKey();
+
+  Future<void> _selectEntry(int? id) async {
+    if (id == _selectedEntryId) return;
+    if (_detailDirty && !await confirmDiscardChanges(context, '资料条目')) return;
+    if (!mounted) return;
+    setState(() {
+      _detailKey = GlobalKey();
+      _selectedEntryId = id;
+      _detailDirty = false;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -108,107 +123,87 @@ class _KbPageState extends ConsumerState<KbPage> {
           });
           return LayoutBuilder(
             builder: (context, constraints) {
-              final wide = constraints.maxWidth >= 900;
-              final header = _Header(
-                onSearch: _openSearch,
-                onWizard: _openWizard,
-                onResearch: _openResearch,
-                onKeywordChanged: (value) => setState(() => _keyword = value),
-                keywordController: _keywordController,
-                onClearKeyword: () {
-                  _keywordController.clear();
-                  setState(() => _keyword = '');
-                },
-                onClearFilters: _clearFilters,
-                filtered: keyword.isNotEmpty || _selectedCategory != null,
-                visibleCount: visible.length,
-                sort: _sort,
-                onSortChanged: (sort) => setState(() => _sort = sort),
-                entryCount: entries.length,
-                categoryLabel: _selectedCategory,
-                showCategoryButton: !wide,
-                onSelectCategory: wide
-                    ? null
-                    : () => _showCategorySheet(context, nodes, counts),
-              );
-              final listPane = visible.isEmpty
-                  ? EmptyState(
-                      icon: Icons.menu_book_outlined,
-                      title: entries.isEmpty ? '资料库还是空的' : '没有符合条件的条目',
-                      hint: entries.isEmpty
-                          ? '通过入库向导粘贴文本或导入 TXT/MD 文件，AI 帮你清洗、分类、结构化入库。'
-                          : '试试更短的关键词，或清除分类和关键词筛选。',
-                      actionLabel: entries.isEmpty ? '打开入库向导' : '清除筛选',
-                      onAction: entries.isEmpty ? _openWizard : _clearFilters,
-                    )
-                  : ListView.builder(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-                      itemCount: visible.length,
-                      itemBuilder: (context, index) {
-                        final entry = visible[index];
-                        return KbEntryTile(
-                          entry: entry,
-                          onTap: () => _openEntry(entry.id),
-                        );
-                      },
-                    );
-              if (!wide) {
-                return SafeArea(
-                  child: Column(
-                    children: [
-                      header,
-                      const Divider(height: 1),
-                      Expanded(child: listPane),
-                    ],
-                  ),
-                );
-              }
-              return SafeArea(
-                child: Column(
-                  children: [
-                    header,
-                    const Divider(height: 1),
-                    Expanded(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          SizedBox(
-                            width: 280,
-                            child: ListView(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              children: [
-                                ListTile(
-                                  dense: true,
-                                  visualDensity: VisualDensity.compact,
-                                  selected: _selectedCategory == null,
-                                  title: Text(
-                                    '全部条目（${counts.values.fold<int>(0, (a, b) => a + b)}）',
-                                    style: TextStyle(
-                                      fontWeight: _selectedCategory == null
-                                          ? FontWeight.bold
-                                          : null,
-                                    ),
-                                  ),
-                                  onTap: () =>
-                                      setState(() => _selectedCategory = null),
-                                ),
-                                CategoryTreeView(
-                                  nodes: nodes,
-                                  directCounts: counts,
-                                  selectedPath: _selectedCategory,
-                                  onSelect: (path) =>
-                                      setState(() => _selectedCategory = path),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const VerticalDivider(width: 1),
-                          Expanded(child: listPane),
-                        ],
-                      ),
+              final width = constraints.maxWidth;
+              final split = AppBreakpoints.hasMasterDetail(context, width);
+              final side = AppBreakpoints.hasSidePanel(context, width);
+              final selectedId = _selectedEntryId;
+              return MasterDetailLayout(
+                header: WorkspaceHeader(
+                  title: '资料库',
+                  subtitle: '将零散资料整理成有结构、可关联、可检索的创作积累。',
+                  icon: Icons.inventory_2_outlined,
+                  actions: [
+                    OutlinedButton.icon(
+                      onPressed: _openResearch,
+                      icon: const Icon(Icons.auto_awesome),
+                      label: const Text('AI 搜集'),
+                    ),
+                    FilledButton.icon(
+                      onPressed: _openWizard,
+                      icon: const Icon(Icons.add),
+                      label: const Text('入库向导'),
                     ),
                   ],
                 ),
+                sidebar: side
+                    ? _CategoryPane(
+                        nodes: nodes,
+                        counts: counts,
+                        selectedCategory: _selectedCategory,
+                        onSelect: (path) =>
+                            setState(() => _selectedCategory = path),
+                      )
+                    : null,
+                filters: _Filters(
+                  onSearch: _openSearch,
+                  onKeywordChanged: (value) => setState(() => _keyword = value),
+                  keywordController: _keywordController,
+                  onClearFilters: _clearFilters,
+                  filtered: keyword.isNotEmpty || _selectedCategory != null,
+                  visibleCount: visible.length,
+                  sort: _sort,
+                  onSortChanged: (sort) => setState(() => _sort = sort),
+                  entryCount: entries.length,
+                  categoryLabel: _selectedCategory,
+                  onSelectCategory: side
+                      ? null
+                      : () => _showCategorySheet(context, nodes, counts),
+                ),
+                empty: EmptyState(
+                  icon: Icons.menu_book_outlined,
+                  title: entries.isEmpty ? '资料库还是空的' : '没有符合条件的条目',
+                  hint: entries.isEmpty
+                      ? '通过入库向导粘贴文本或导入 TXT/MD 文件，AI 帮你清洗、分类、结构化入库。'
+                      : '试试更短的关键词，或清除分类和关键词筛选。',
+                  actionLabel: entries.isEmpty ? '打开入库向导' : '清除筛选',
+                  onAction: entries.isEmpty ? _openWizard : _clearFilters,
+                ),
+                itemCount: visible.length,
+                itemBuilder: (context, index) {
+                  final entry = visible[index];
+                  return KbEntryTile(
+                    entry: entry,
+                    selected: split && entry.id == selectedId,
+                    onTap: () {
+                      if (split) {
+                        _selectEntry(entry.id);
+                      } else {
+                        navigateToKbEntry(context, entry.id);
+                      }
+                    },
+                  );
+                },
+                prompt: '选择一条资料查看详情',
+                keepEditor: _detailDirty,
+                detail: selectedId == null
+                    ? null
+                    : KbEntryDetailView(
+                        key: _detailKey,
+                        entryId: selectedId,
+                        onDirtyChanged: (value) =>
+                            setState(() => _detailDirty = value),
+                        onClose: () => _selectEntry(null),
+                      ),
               );
             },
           );
@@ -264,17 +259,13 @@ enum _EntrySort {
   final String label;
 }
 
-class _Header extends StatelessWidget {
-  const _Header({
+class _Filters extends StatelessWidget {
+  const _Filters({
     required this.onSearch,
-    required this.onWizard,
-    required this.onResearch,
-    required this.showCategoryButton,
     required this.onKeywordChanged,
     required this.entryCount,
     required this.visibleCount,
     required this.keywordController,
-    required this.onClearKeyword,
     required this.onClearFilters,
     required this.filtered,
     required this.sort,
@@ -284,15 +275,11 @@ class _Header extends StatelessWidget {
   });
 
   final VoidCallback onSearch;
-  final VoidCallback onWizard;
-  final VoidCallback onResearch;
-  final bool showCategoryButton;
   final VoidCallback? onSelectCategory;
   final ValueChanged<String> onKeywordChanged;
   final int entryCount;
   final int visibleCount;
   final TextEditingController keywordController;
-  final VoidCallback onClearKeyword;
   final VoidCallback onClearFilters;
   final bool filtered;
   final _EntrySort sort;
@@ -303,66 +290,37 @@ class _Header extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        WorkspaceHeader(
-          title: '资料库',
-          subtitle: '将零散资料整理成有结构、可关联、可检索的创作积累。',
-          icon: Icons.inventory_2_outlined,
-          actions: [
-            OutlinedButton.icon(
-              onPressed: onResearch,
-              icon: const Icon(Icons.auto_awesome),
-              label: const Text('AI 搜集'),
+        Row(
+          children: [
+            Expanded(
+              child: CommandSearchField(
+                controller: keywordController,
+                onChanged: onKeywordChanged,
+                hintText: '快速筛选名称、摘要、正文或标签',
+                clearTooltip: '清除关键词',
+              ),
             ),
-            FilledButton.icon(
-              onPressed: onWizard,
-              icon: const Icon(Icons.add),
-              label: const Text('入库向导'),
+            const SizedBox(width: AppTheme.controlGap),
+            IconButton.outlined(
+              tooltip: '关键词与语义检索',
+              onPressed: onSearch,
+              icon: const Icon(Icons.manage_search),
             ),
+            if (onSelectCategory != null)
+              IconButton.outlined(
+                tooltip: '按分类筛选',
+                onPressed: onSelectCategory,
+                icon: const Icon(Icons.account_tree_outlined),
+              ),
           ],
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: keywordController,
-                  onChanged: onKeywordChanged,
-                  decoration: InputDecoration(
-                    prefixIcon: const Icon(Icons.search),
-                    hintText: '快速筛选名称、摘要、正文或标签',
-                    suffixIcon: keywordController.text.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: '清除关键词',
-                            onPressed: onClearKeyword,
-                            icon: const Icon(Icons.close),
-                          ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              IconButton.outlined(
-                tooltip: '关键词与语义检索',
-                onPressed: onSearch,
-                icon: const Icon(Icons.manage_search),
-              ),
-              if (showCategoryButton)
-                IconButton.outlined(
-                  tooltip: '按分类筛选',
-                  onPressed: onSelectCategory,
-                  icon: const Icon(Icons.account_tree_outlined),
-                ),
-            ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+          padding: const EdgeInsets.only(top: AppTheme.smallGap),
           child: Align(
             alignment: Alignment.centerLeft,
             child: Wrap(
-              spacing: 12,
-              runSpacing: 4,
+              spacing: AppTheme.panelGap,
+              runSpacing: AppTheme.smallGap,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
@@ -380,12 +338,14 @@ class _Header extends StatelessWidget {
                       PopupMenuItem(value: value, child: Text(value.label)),
                   ],
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    padding: const EdgeInsets.symmetric(
+                      vertical: AppTheme.panelGap,
+                    ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         const Icon(Icons.sort, size: 18),
-                        const SizedBox(width: 4),
+                        const SizedBox(width: AppTheme.smallGap),
                         Text(sort.label),
                         const Icon(Icons.expand_more, size: 18),
                       ],
@@ -398,6 +358,47 @@ class _Header extends StatelessWidget {
                     child: const Text('清除筛选'),
                   ),
               ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CategoryPane extends StatelessWidget {
+  const _CategoryPane({
+    required this.nodes,
+    required this.counts,
+    required this.selectedCategory,
+    required this.onSelect,
+  });
+
+  final List<CategoryNode> nodes;
+  final Map<String, int> counts;
+  final String? selectedCategory;
+  final ValueChanged<String?> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = counts.values.fold<int>(0, (a, b) => a + b);
+    return Column(
+      children: [
+        ListTile(
+          dense: true,
+          visualDensity: VisualDensity.compact,
+          selected: selectedCategory == null,
+          title: Text('全部条目（$total）'),
+          onTap: () => onSelect(null),
+        ),
+        Expanded(
+          child: SingleChildScrollView(
+            primary: false,
+            child: CategoryTreeView(
+              nodes: nodes,
+              directCounts: counts,
+              selectedPath: selectedCategory,
+              onSelect: onSelect,
             ),
           ),
         ),

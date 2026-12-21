@@ -2,8 +2,8 @@
 // 失败状态与记账、日额度拦截、重新优化替换派生行。
 // 走真实 TaskRunner 管线（内存 drift 库 + 脚本化假 invoker），不访问网络，
 // 同步覆盖 docs/02 A5 的队列状态机与 usage_log 记账（docs/03 测试策略）。
-import 'package:creative_kb/core/db/database.dart';
 import 'package:creative_kb/core/db/app_setting_keys.dart';
+import 'package:creative_kb/core/db/database.dart';
 import 'package:creative_kb/core/tasks/task_runner.dart';
 import 'package:creative_kb/features/fragments/models/fragment_models.dart';
 import 'package:creative_kb/features/fragments/services/fragment_ai_invoker.dart';
@@ -286,4 +286,33 @@ void main() {
       throwsA(isA<FragmentOptimizeException>()),
     );
   });
+
+  test('优化期间原文被修改：AI 结果作废，不覆盖新内容', () async {
+    await seedModel();
+    final id = await seedFragment('旧原文');
+    final invoker = _EditingInvoker(db, id);
+    final runner = await pumpRunner(invoker);
+    final row = await enqueueAndFinish(runner, id, 'standard');
+
+    expect(row.status, QueueTaskStatus.failed);
+    final rows = await db.fragmentsDao.getAll();
+    expect(rows, hasLength(1));
+    expect(rows.single.rawText, '用户刚改的新原文');
+    expect(rows.single.optimizedJson, isNull);
+  });
+}
+
+/// 返回结果前模拟用户编辑了原文。
+class _EditingInvoker implements FragmentAiInvoker {
+  _EditingInvoker(this.db, this.fragmentId);
+
+  final AppDatabase db;
+  final int fragmentId;
+
+  @override
+  Future<FragmentAiReply> invoke(FragmentAiRequest request) async {
+    final row = await db.fragmentsDao.byId(fragmentId);
+    await db.fragmentsDao.updateRow(row!.copyWith(rawText: '用户刚改的新原文'));
+    return const FragmentAiReply(content: tangBoardAiJson);
+  }
 }

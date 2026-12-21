@@ -294,4 +294,83 @@ void main() {
       hasLength(2),
     );
   });
+
+  test('超时不重试：旧执行仍在跑，且会收到取消信号', () async {
+    final release = Completer<void>();
+    final contexts = <TaskContext>[];
+    final runner = TaskRunner(
+      db,
+      sleep: noSleep,
+      taskTimeout: const Duration(milliseconds: 20),
+    );
+    runner.registerHandler('slow', (ctx) async {
+      contexts.add(ctx);
+      await release.future;
+    });
+    final id = await runner.enqueue(module: 'kb', taskType: 'slow');
+    final row = await runner.whenFinished(id);
+    release.complete();
+
+    expect(row.status, QueueTaskStatus.failed);
+    expect(contexts, hasLength(1));
+    expect(contexts.single.isCancelled, isTrue);
+  });
+
+  test('重试等待期间取消：不再发起下一次执行', () async {
+    var calls = 0;
+    late TaskRunner runner;
+    late int id;
+    runner = TaskRunner(db, sleep: (_) => runner.cancel(id));
+    runner.registerHandler('flaky', (ctx) async {
+      calls++;
+      throw const RetryableTaskError('临时失败');
+    });
+    id = await runner.enqueue(module: 'kb', taskType: 'flaky');
+    final row = await runner.whenFinished(id);
+
+    expect(calls, 1);
+    expect(row.status, QueueTaskStatus.cancelled);
+  });
+
+  test('入队后立即取消：无论处于哪个间隙都不会执行', () async {
+    for (var yields = 0; yields < 12; yields++) {
+      var ran = false;
+      final started = Completer<void>();
+      final runner = TaskRunner(db, sleep: noSleep);
+      runner.registerHandler('demo', (ctx) async {
+        ran = true;
+        if (!started.isCompleted) started.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      });
+      final id = await runner.enqueue(module: 'kb', taskType: 'demo');
+      for (var i = 0; i < yields; i++) {
+        await Future<void>.microtask(() {});
+      }
+      final ranBeforeCancel = ran;
+      await runner.cancel(id);
+      await Future<void>.delayed(const Duration(milliseconds: 15));
+      expect(
+        (await db.taskQueueDao.byId(id))!.status,
+        QueueTaskStatus.cancelled,
+      );
+      if (!ranBeforeCancel) expect(ran, isFalse, reason: '让步 $yields 次');
+    }
+  });
+
+  test('重启遗留任务等到处理器注册后再执行，不直接判失败', () async {
+    final id = await db.taskQueueDao.add(
+      const TaskQueueCompanion(
+        module: Value('kb'),
+        taskType: Value('late'),
+        payload: Value('{}'),
+      ),
+    );
+    final runner = TaskRunner(db, sleep: noSleep);
+    await runner.start();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect((await db.taskQueueDao.byId(id))!.status, QueueTaskStatus.pending);
+
+    runner.registerHandler('late', (ctx) async => ctx.result = '"ok"');
+    expect((await runner.whenFinished(id)).status, QueueTaskStatus.success);
+  });
 }

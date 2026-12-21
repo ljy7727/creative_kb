@@ -213,4 +213,30 @@ void main() {
       );
     });
   });
+
+  test('额度、Key、网络等调用失败不重试，原样提示', () async {
+    final invoker = _FailingInvoker();
+    await expectLater(
+      PromptAiService(invoker)
+          .extractVariables(body: '正文', intensityCode: 'fast'),
+      throwsA(
+        isA<PromptAiException>().having((e) => e.message, 'message', '额度已用尽'),
+      ),
+    );
+    expect(invoker.calls, 1);
+  });
+}
+
+class _FailingInvoker implements PromptAiInvoker {
+  int calls = 0;
+
+  @override
+  Future<String> invoke({
+    required String systemPrompt,
+    required String userPrompt,
+    required String intensityCode,
+  }) async {
+    calls++;
+    throw PromptAiException('额度已用尽');
+  }
 }

@@ -38,36 +38,18 @@ class KbEntriesDao extends DatabaseAccessor<AppDatabase>
   Future<KbEntry?> byId(int id) =>
       (select(kbEntries)..where((t) => t.id.equals(id))).getSingleOrNull();
 
-  Future<KbEntry?> byName(String entryName) => (select(
-    kbEntries,
-  )..where((t) => t.entryName.equals(entryName))).getSingleOrNull();
+  /// 旧库可能存在重名条目（表上无唯一约束），取最早的一条。
+  Future<KbEntry?> byName(String entryName) =>
+      (select(kbEntries)
+            ..where((t) => t.entryName.equals(entryName))
+            ..orderBy([(t) => OrderingTerm.asc(t.id)])
+            ..limit(1))
+          .getSingleOrNull();
 
   /// 某分类（不含子级）下的条目。
   Future<List<KbEntry>> byCategory(String categoryPath) => (select(
     kbEntries,
   )..where((t) => t.categoryPath.equals(categoryPath))).get();
-
-  /// 某分类及其子分类下的条目（path 前缀匹配）。
-  Future<List<KbEntry>> byCategorySubtree(String categoryPath) =>
-      (select(kbEntries)..where(
-            (t) =>
-                t.categoryPath.equals(categoryPath) |
-                t.categoryPath.like('$categoryPath/%'),
-          ))
-          .get();
-
-  /// 各分类条目计数（分类树节点角标，docs/02 D4）。
-  Future<Map<String, int>> countByCategory() async {
-    final count = kbEntries.id.count();
-    final query = selectOnly(kbEntries)
-      ..addColumns([kbEntries.categoryPath, count])
-      ..groupBy([kbEntries.categoryPath]);
-    final rows = await query.get();
-    return {
-      for (final row in rows)
-        row.read<String>(kbEntries.categoryPath)!: row.read<int>(count) ?? 0,
-    };
-  }
 
   /// FTS 加权检索：name 3 : summary 2 : content 1，bm25 升序（docs/02 D4）。
   /// [query] 为 FTS5 MATCH 语法（trigram 分词，建议 ≥3 字符）。

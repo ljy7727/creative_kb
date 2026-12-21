@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/theme.dart';
 import '../models/password_models.dart';
 import '../providers/passwords_providers.dart';
 
@@ -158,7 +159,7 @@ class _PasswordEditPageState extends ConsumerState<PasswordEditPage> {
         title: Text(_isNew ? '新建条目' : '编辑条目'),
         actions: [
           Padding(
-            padding: const EdgeInsets.only(right: 12, left: 4),
+            padding: AppTheme.actionPadding,
             child: FilledButton(
               onPressed: _saving || _loading || _loadError != null
                   ? null
@@ -171,19 +172,19 @@ class _PasswordEditPageState extends ConsumerState<PasswordEditPage> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _loadError != null
-          ? Center(
+          ? SingleChildScrollView(
               child: Padding(
-                padding: const EdgeInsets.all(24),
+                padding: const EdgeInsets.all(AppTheme.gutter),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(Icons.error_outline, color: theme.colorScheme.error),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: AppTheme.panelGap),
                     Text(
                       '${_loadError!}\n为避免覆盖原有内容，当前不能保存。',
                       textAlign: TextAlign.center,
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: AppTheme.panelGap),
                     OutlinedButton(
                       onPressed: () {
                         setState(() {
@@ -202,7 +203,7 @@ class _PasswordEditPageState extends ConsumerState<PasswordEditPage> {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 900),
                 child: ListView(
-                  padding: const EdgeInsets.all(16),
+                  padding: AppTheme.scrollPadding(context),
                   children: [
                     TextField(
                       controller: _nameController,
@@ -211,47 +212,65 @@ class _PasswordEditPageState extends ConsumerState<PasswordEditPage> {
                         border: OutlineInputBorder(),
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: AppTheme.sectionGap),
                     Text('字段', style: theme.textTheme.titleSmall),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: AppTheme.controlGap),
                     for (var i = 0; i < _rows.length; i++)
                       Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              flex: 2,
-                              child: TextField(
-                                controller: _rows[i].labelController,
-                                decoration: const InputDecoration(
-                                  labelText: '名称',
-                                  hintText: '账号/密码/验证号…',
-                                  border: OutlineInputBorder(),
-                                  isDense: true,
-                                ),
+                        padding: const EdgeInsets.only(
+                          bottom: AppTheme.controlGap,
+                        ),
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final vertical = constraints.maxWidth < 340;
+                            final label = TextField(
+                              controller: _rows[i].labelController,
+                              decoration: const InputDecoration(
+                                labelText: '名称',
+                                hintText: '账号/密码/验证号…',
+                                border: OutlineInputBorder(),
+                                isDense: true,
                               ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              flex: 3,
-                              child: TextField(
-                                controller: _rows[i].valueController,
-                                autocorrect: false,
-                                enableSuggestions: false,
-                                decoration: const InputDecoration(
-                                  labelText: '值',
-                                  border: OutlineInputBorder(),
-                                  isDense: true,
-                                ),
+                            );
+                            final value = TextField(
+                              controller: _rows[i].valueController,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              decoration: const InputDecoration(
+                                labelText: '值',
+                                border: OutlineInputBorder(),
+                                isDense: true,
                               ),
-                            ),
-                            IconButton(
+                            );
+                            final remove = IconButton(
                               tooltip: '删除该字段',
                               onPressed: () => _removeRow(_rows[i]),
                               icon: const Icon(Icons.remove_circle_outline),
-                            ),
-                          ],
+                            );
+                            if (vertical) {
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  label,
+                                  const SizedBox(height: AppTheme.controlGap),
+                                  value,
+                                  Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: remove,
+                                  ),
+                                ],
+                              );
+                            }
+                            return Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(flex: 2, child: label),
+                                const SizedBox(width: AppTheme.controlGap),
+                                Expanded(flex: 3, child: value),
+                                remove,
+                              ],
+                            );
+                          },
                         ),
                       ),
                     Align(
@@ -262,7 +281,7 @@ class _PasswordEditPageState extends ConsumerState<PasswordEditPage> {
                         label: const Text('添加自定义项'),
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: AppTheme.sectionGap),
                     TextField(
                       controller: _noteController,
                       minLines: 2,
@@ -273,7 +292,7 @@ class _PasswordEditPageState extends ConsumerState<PasswordEditPage> {
                         alignLabelWithHint: true,
                       ),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: AppTheme.panelGap),
                     Text(
                       '字段值与备注使用 AES-GCM 加密保存，主密钥存放于系统安全存储。',
                       style: theme.textTheme.bodySmall?.copyWith(

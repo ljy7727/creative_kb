@@ -1,5 +1,5 @@
 // 思考强度预设（docs/02 A4）：intensity_presets.params JSON 的类型化封装。
-// 预设种子与落盘由 core/seed（T1）负责，本文件只做参数消费：解析 → chat 参数。
+// 预设种子与落盘由 core/seed 负责，本文件只做参数消费：解析 → chat 参数。
 import 'dart:convert';
 
 /// 内置预设 code（intensity_presets.code，docs/02 A4）。

@@ -48,22 +48,29 @@ class SchemaRegistry {
     return suggestSchemaFor(await load(), text);
   }
 
+  /// id 直接用作文件名：拒绝路径分隔符、上级目录与 Windows 非法字符，
+  /// 防止写入或删除 schemas 目录之外的文件。
+  File _fileFor(String id) {
+    if (id.trim().isEmpty) throw const FormatException('Schema id 不能为空');
+    if (RegExp(r'[\\/:*?"<>|\x00-\x1f]').hasMatch(id) ||
+        id.startsWith('.') ||
+        id.endsWith('.')) {
+      throw const FormatException('Schema id 不能包含路径符号或特殊字符');
+    }
+    return File('${directory.path}${Platform.pathSeparator}$id.json');
+  }
+
   /// 保存（新增/编辑）：写 `<id>.json`；写盘即生效（读侧每次重读目录）。
   Future<File> save(KbSchema schema) async {
-    if (schema.id.trim().isEmpty) {
-      throw const FormatException('Schema id 不能为空');
-    }
+    final file = _fileFor(schema.id);
     await directory.create(recursive: true);
-    final file = File(
-      '${directory.path}${Platform.pathSeparator}${schema.id}.json',
-    );
     await file.writeAsString(schema.encode(), flush: true);
     return file;
   }
 
   /// 删除 Schema 文件。不存在时静默。
   Future<void> delete(String id) async {
-    final file = File('${directory.path}${Platform.pathSeparator}$id.json');
+    final file = _fileFor(id);
     if (await file.exists()) await file.delete();
   }
 

@@ -101,6 +101,7 @@ class FragmentOptimizeTask {
         fragmentId: params.fragmentId,
         intensityCode: params.intensityCode,
         maxTokensCap: context.maxTokensCap,
+        isCancelled: () => context.isCancelled,
         onUsage: (usage) => context.reportUsage(
           providerName: usage.providerName,
           model: usage.modelId,
@@ -123,6 +124,7 @@ class FragmentOptimizeTask {
     required int fragmentId,
     required String intensityCode,
     int? maxTokensCap,
+    bool Function()? isCancelled,
     void Function(FragmentUsageReport report)? onUsage,
   }) async {
     final fragment = await db.fragmentsDao.byId(fragmentId);
@@ -171,6 +173,15 @@ class FragmentOptimizeTask {
         keyRef: pick.provider.keyRef!,
         modelId: pick.model.modelId,
       );
+      stopwatch.stop();
+      onUsage?.call(
+        usageReport(
+          inputTokens: attempt.inputTokens,
+          outputTokens: attempt.outputTokens,
+        ),
+      );
+      // 已取消或已超时：用量照记，但不再改写灵感。
+      if (isCancelled?.call() ?? false) throw const TaskCancelledException();
       final count = await _persist(
         fragment: fragment,
         items: attempt.items,
@@ -180,13 +191,6 @@ class FragmentOptimizeTask {
         inputTokens: attempt.inputTokens,
         outputTokens: attempt.outputTokens,
         retries: attempt.retries,
-      );
-      stopwatch.stop();
-      onUsage?.call(
-        usageReport(
-          inputTokens: attempt.inputTokens,
-          outputTokens: attempt.outputTokens,
-        ),
       );
       return FragmentOptimizeOutcome(
         ok: true,
@@ -209,8 +213,18 @@ class FragmentOptimizeTask {
         fragmentId: fragmentId,
         error: message,
       );
+    } on TaskCancelledException {
+      rethrow;
     } on FragmentOptimizeException catch (error) {
       stopwatch.stop();
+      if (error.inputTokens > 0 || error.outputTokens > 0) {
+        onUsage?.call(
+          usageReport(
+            inputTokens: error.inputTokens,
+            outputTokens: error.outputTokens,
+          ),
+        );
+      }
       await db.fragmentsDao.markFailed(
         fragmentId,
         aiMetaWithError(error.message),
@@ -313,11 +327,20 @@ class FragmentOptimizeTask {
     required int inputTokens,
     required int outputTokens,
     required int retries,
-  }) async {
+  }) => db.transaction(() async {
+    // AI 请求期间原文被改或被删：旧结果作废，不能覆盖用户的新内容。
+    final current = await db.fragmentsDao.byId(fragment.id);
+    if (current == null) {
+      throw const FragmentOptimizeException('灵感已被删除，优化结果已丢弃');
+    }
+    if (current.rawText != fragment.rawText) {
+      throw const FragmentOptimizeException('优化期间原文已修改，结果已丢弃，请重新优化');
+    }
+
     // 重新优化：替换上次拆分产生的派生行，避免重复累积。
     await removeDerivedRows(db, fragment.id);
 
-    final userTags = decodeTags(fragment.tags);
+    final userTags = decodeTags(current.tags);
 
     final first = items.first;
     await db.fragmentsDao.applyOptimization(
@@ -361,13 +384,12 @@ class FragmentOptimizeTask {
       );
     }
     return items.length;
-  }
+  });
 }
 
 /// 删除某条灵感拆分出的派生行（删除原行与重新优化前均调用）。
 Future<void> removeDerivedRows(AppDatabase db, int originId) async {
-  final all = await db.fragmentsDao.getAll();
-  for (final row in all) {
+  for (final row in await db.fragmentsDao.derivedCandidates(originId)) {
     final meta = FragmentAiMeta.tryDecode(row.aiMeta);
     if (meta?.originId == originId) {
       await db.fragmentsDao.remove(row.id);

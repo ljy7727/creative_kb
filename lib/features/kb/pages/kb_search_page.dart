@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/db/database.dart';
 import '../../../core/search/hybrid_search.dart';
 import '../../../shared/empty_state.dart';
-import '../services/kb_providers.dart';
+import '../providers/kb_providers.dart';
 import '../widgets/category_tree.dart';
 import '../widgets/kb_widgets.dart';
 

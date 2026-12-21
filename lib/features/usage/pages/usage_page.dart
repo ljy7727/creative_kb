@@ -4,9 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/db/database.dart';
+import '../../../shared/breakpoints.dart';
 import '../../../shared/empty_state.dart';
+import '../../../shared/theme.dart';
 import '../../../shared/workspace_header.dart';
-import '../usage_providers.dart';
+import '../providers/usage_providers.dart';
 import '../widgets/usage_charts.dart';
 import '../widgets/usage_detail_table.dart';
 
@@ -34,7 +36,9 @@ class UsagePage extends ConsumerWidget {
     return Scaffold(
       body: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1200),
+          constraints: const BoxConstraints(
+            maxWidth: AppBreakpoints.maxContent,
+          ),
           child: CustomScrollView(
             slivers: [
               SliverToBoxAdapter(
@@ -76,12 +80,12 @@ class UsagePage extends ConsumerWidget {
                       );
                     }
                     return Padding(
-                      padding: const EdgeInsets.all(16),
+                      padding: AppTheme.scrollPadding(context),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           _SummaryCards(totals: data),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: AppTheme.sectionGap),
                           LayoutBuilder(
                             builder: (context, constraints) {
                               final pie = _SectionCard(
@@ -92,12 +96,15 @@ class UsagePage extends ConsumerWidget {
                                 title: '按模型柱状（输出 token）',
                                 child: UsageBarChart(data: data.outputByModel),
                               );
-                              if (constraints.maxWidth >= 900) {
+                              if (AppBreakpoints.hasSidePanel(
+                                context,
+                                constraints.maxWidth,
+                              )) {
                                 return Row(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Expanded(child: pie),
-                                    const SizedBox(width: 16),
+                                    const SizedBox(width: AppTheme.sectionGap),
                                     Expanded(child: bar),
                                   ],
                                 );
@@ -105,18 +112,18 @@ class UsagePage extends ConsumerWidget {
                               return Column(
                                 children: [
                                   pie,
-                                  const SizedBox(height: 16),
+                                  const SizedBox(height: AppTheme.sectionGap),
                                   bar,
                                 ],
                               );
                             },
                           ),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: AppTheme.sectionGap),
                           _SectionCard(
                             title: '最近明细（最多 50 条，费用为参考估值）',
                             child: recent.when(
                               loading: () => const Padding(
-                                padding: EdgeInsets.all(24),
+                                padding: EdgeInsets.all(AppTheme.gutter),
                                 child: Center(
                                   child: CircularProgressIndicator(),
                                 ),
@@ -158,12 +165,12 @@ class _SectionCard extends StatelessWidget {
     final theme = Theme.of(context);
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: AppTheme.pagePadding,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(title, style: theme.textTheme.titleMedium),
-            const SizedBox(height: 12),
+            const SizedBox(height: AppTheme.panelGap),
             child,
           ],
         ),
@@ -208,13 +215,13 @@ class _SummaryCards extends StatelessWidget {
     ];
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxWidth >= 700) {
+        if (AppBreakpoints.hasSidePanel(context, constraints.maxWidth)) {
           // 滚动内容内高度无界，Row 不能用 stretch。
           return Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               for (var i = 0; i < cards.length; i++) ...[
-                if (i > 0) const SizedBox(width: 12),
+                if (i > 0) const SizedBox(width: AppTheme.panelGap),
                 Expanded(child: cards[i]),
               ],
             ],
@@ -224,7 +231,7 @@ class _SummaryCards extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             for (var i = 0; i < cards.length; i++) ...[
-              if (i > 0) const SizedBox(height: 12),
+              if (i > 0) const SizedBox(height: AppTheme.panelGap),
               cards[i],
             ],
           ],
@@ -243,7 +250,7 @@ class _SummaryCards extends StatelessWidget {
     final theme = Theme.of(context);
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: AppTheme.pagePadding,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -251,7 +258,7 @@ class _SummaryCards extends StatelessWidget {
             Row(
               children: [
                 Icon(icon, size: 18, color: theme.colorScheme.primary),
-                const SizedBox(width: 8),
+                const SizedBox(width: AppTheme.controlGap),
                 Expanded(
                   child: Text(
                     title,
@@ -262,7 +269,7 @@ class _SummaryCards extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: AppTheme.panelGap),
             FittedBox(
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerLeft,
@@ -274,7 +281,7 @@ class _SummaryCards extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: AppTheme.smallGap),
             Text(
               subtitle,
               style: theme.textTheme.bodySmall?.copyWith(

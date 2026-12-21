@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
 /// 路由常量表（docs/01：Navigator 简化版，onGenerateRoute + 常量表）。
-/// 五个一级入口是 AppShell 内部 Tab，不占命名路由；命名路由只放二级页面。
-/// 本表为定稿：既有路径与参数 key 后续模块不得改名，只允许追加新条目。
+/// 八个一级入口是 AppShell 内部 Tab，不占命名路由；命名路由只放二级页面。
+/// 既有路径与参数 key 被多处引用，不要改名，只追加新条目。
 ///
 /// 页面构建接线在 app.dart（组合根；core 不反向依赖 features）。
 abstract final class RoutePaths {

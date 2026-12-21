@@ -27,6 +27,14 @@ class WrappedKeyException implements Exception {
 }
 
 /// AES-GCM 文本加解密。密文格式：base64( nonce(12B) + cipherText + mac(16B) )。
+/// 密码本主密钥不存在（重装、清除数据或导入时跳过了密钥）。
+class MasterKeyMissingException implements Exception {
+  const MasterKeyMissingException();
+
+  @override
+  String toString() => '未找到密码本主密钥，无法解密；请用包含密钥的备份恢复';
+}
+
 class SecretBoxService {
   SecretBoxService({KeyStore? store})
     : _store = store ?? const SecureKeyStore();
@@ -86,6 +94,10 @@ class SecretBoxService {
     final nonce = raw.sublist(0, 12);
     final mac = raw.sublist(raw.length - 16);
     final cipher = raw.sublist(12, raw.length - 16);
+    // 解密路径不得顺手生成新密钥，否则会掩盖原密钥丢失的事实。
+    if (_keyFuture == null && !await hasMasterKey()) {
+      throw const MasterKeyMissingException();
+    }
     final algorithm = AesGcm.with256bits();
     final clear = await algorithm.decrypt(
       SecretBox(cipher, nonce: nonce, mac: Mac(mac)),
@@ -179,6 +191,9 @@ class SecretBoxService {
   /// 暂存导入的主密钥；当前进程继续使用旧密钥，重启后由 [applyPendingKey] 换入。
   Future<void> stagePendingKey(List<int> keyBytes) =>
       _store.write(_pendingKeyRef, base64Encode(keyBytes));
+
+  /// 丢弃上一次导入暂存、尚未生效的主密钥（新的导入不含密钥时调用）。
+  Future<void> clearPendingKey() => _store.delete(_pendingKeyRef);
 
   /// 启动时调用：[importApplied] 为 true（数据库已换入并成功打开）时，
   /// 用暂存密钥替换主密钥；否则丢弃暂存密钥。返回是否替换。

@@ -5,13 +5,11 @@ part of '../database.dart';
 class MemosDao extends DatabaseAccessor<AppDatabase> with _$MemosDaoMixin {
   MemosDao(super.db);
 
-  Stream<List<MemoRow>> watchAll() => (select(
-    memos,
-  )..orderBy([(t) => OrderingTerm.desc(t.updatedAt)])).watch();
+  Stream<List<MemoRow>> watchAll() =>
+      (select(memos)..orderBy([(t) => OrderingTerm.desc(t.updatedAt)])).watch();
 
-  Future<List<MemoRow>> getAll() => (select(
-    memos,
-  )..orderBy([(t) => OrderingTerm.desc(t.updatedAt)])).get();
+  Future<List<MemoRow>> getAll() =>
+      (select(memos)..orderBy([(t) => OrderingTerm.desc(t.updatedAt)])).get();
 
   Future<MemoRow?> byId(int id) =>
       (select(memos)..where((t) => t.id.equals(id))).getSingleOrNull();

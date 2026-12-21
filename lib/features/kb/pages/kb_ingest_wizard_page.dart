@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -10,11 +9,12 @@ import '../../../core/db/app_setting_keys.dart';
 import '../../../core/db/database.dart';
 import '../../../core/tasks/task_runner_provider.dart';
 import '../../../shared/empty_state.dart';
+import '../../books/services/book_import_service.dart';
 import '../models/kb_ingest_models.dart';
 import '../models/kb_schema.dart';
+import '../providers/kb_providers.dart';
 import '../services/kb_entry_service.dart';
 import '../services/kb_ingest_task.dart';
-import '../services/kb_providers.dart';
 import '../services/kb_vector_task.dart';
 import '../widgets/kb_widgets.dart';
 
@@ -283,10 +283,20 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
         allowedExtensions: const ['txt', 'md'],
       );
       if (file == null || !mounted) return;
+      // 与书籍导入一致：限 3MB，UTF-8 失败回退 GBK（Windows 记事本常见）。
+      const maxBytes = 3 * 1024 * 1024;
+      final size = await file.length();
+      if (size != null && size > maxBytes) {
+        throw const FormatException('文件超过 3MB，请拆分后再导入');
+      }
       final path = file.path;
-      final text = path != null
-          ? await File(path).readAsString()
-          : utf8.decode(await file.readAsBytes(), allowMalformed: true);
+      final bytes = path != null
+          ? await File(path).readAsBytes()
+          : await file.readAsBytes();
+      if (bytes.length > maxBytes) {
+        throw const FormatException('文件超过 3MB，请拆分后再导入');
+      }
+      final text = BookImportService.decodeText(bytes);
       if (!mounted) return;
       setState(() => _textController.text = text);
     } catch (e) {
@@ -1088,7 +1098,8 @@ class _DraftCardState extends ConsumerState<_DraftCard> {
   @override
   void didUpdateWidget(covariant _DraftCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.draft.schemaId != widget.draft.schemaId) {
+    // draft 是同一个可变对象，旧/新 widget 的 schemaId 恒相等，须与上次同步值比较。
+    if (_syncedSchemaId != widget.draft.schemaId) {
       _syncExtraCtrls();
     }
   }
@@ -1107,7 +1118,10 @@ class _DraftCardState extends ConsumerState<_DraftCard> {
     super.dispose();
   }
 
+  String? _syncedSchemaId;
+
   void _syncExtraCtrls() {
+    _syncedSchemaId = widget.draft.schemaId;
     final schema = schemaById(widget.schemas, widget.draft.schemaId);
     final old = _extraCtrls;
     _extraCtrls = {

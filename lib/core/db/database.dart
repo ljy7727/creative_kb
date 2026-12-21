@@ -114,6 +114,13 @@ class AppDatabase extends _$AppDatabase {
         await m.createTable(bookChapters);
       }
     },
+    beforeOpen: (_) async {
+      // 早期的 v2→v3 迁移漏建索引（createTable 不含 @TableIndex），幂等补建。
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS idx_book_chapters_book '
+        'ON book_chapters (book_id)',
+      );
+    },
   );
 
   Future<void> _createFtsObjects() async {

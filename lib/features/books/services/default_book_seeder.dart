@@ -37,10 +37,7 @@ class DefaultBookSeeder {
       newDone.add(asset);
     }
     if (newDone.isNotEmpty) {
-      await db.appSettingsDao.set(
-        _markerKey,
-        {...done, ...newDone}.join(','),
-      );
+      await db.appSettingsDao.set(_markerKey, {...done, ...newDone}.join(','));
     }
     for (final key in obsoleteKeys) {
       final row = await db.booksDao.byBuiltinKey(key);

@@ -4,7 +4,7 @@ import 'dart:async';
 import 'package:creative_kb/core/db/database.dart';
 import 'package:creative_kb/core/db/database_provider.dart';
 import 'package:creative_kb/features/usage/pages/usage_page.dart';
-import 'package:creative_kb/features/usage/usage_providers.dart';
+import 'package:creative_kb/features/usage/providers/usage_providers.dart';
 import 'package:creative_kb/shared/theme.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';

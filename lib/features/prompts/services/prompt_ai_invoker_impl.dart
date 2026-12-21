@@ -1,4 +1,4 @@
-// 提示词模块 AI 调用的生产适配（主会话整合审核补齐，对应 docs/02 模块C 与 A5）：
+// 提示词模块 AI 调用的生产适配（docs/02 模块C、A5）：
 // core/llm LlmClient 直调 + SecureKeys 读 Key + UsageLedger 额度防护与记账。
 // JSON 契约解析/校验/重试由 PromptAiService 完成（prompt_ai_contracts.dart），
 // 本适配器只负责一次原始文本调用；测试沿用假 invoker override，不经本文件。

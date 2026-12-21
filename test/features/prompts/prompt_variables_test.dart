@@ -80,4 +80,11 @@ void main() {
       expect(PromptVariable.decode('{"a":1}'), isEmpty);
     });
   });
+
+  test('变量名互相包含时长名优先，不产生嵌套花括号', () {
+    expect(
+      annotateVariables('以主角名的口吻描写主角的心理', ['主角', '主角名']),
+      '以{{主角名}}的口吻描写{{主角}}的心理',
+    );
+  });
 }

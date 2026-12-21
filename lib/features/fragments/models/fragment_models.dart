@@ -4,9 +4,17 @@ import 'dart:convert';
 
 /// 灵感优化业务失败（中文 message 可直接展示给用户）。
 class FragmentOptimizeException implements Exception {
-  const FragmentOptimizeException(this.message);
+  const FragmentOptimizeException(
+    this.message, {
+    this.inputTokens = 0,
+    this.outputTokens = 0,
+  });
 
   final String message;
+
+  /// 失败前已实际消耗的 token，需照常记账。
+  final int inputTokens;
+  final int outputTokens;
 
   @override
   String toString() => message;
@@ -246,7 +254,8 @@ class OptimizeParams {
 
   /// 单次额度上限以 max_tokens 封顶（docs/02 A5）。
   OptimizeParams cappedMaxTokens(int cap) {
-    if (cap <= 0 || maxTokens == null || maxTokens! <= cap) return this;
+    final current = maxTokens;
+    if (cap <= 0 || (current != null && current <= cap)) return this;
     return OptimizeParams(
       temperature: temperature,
       maxTokens: cap,

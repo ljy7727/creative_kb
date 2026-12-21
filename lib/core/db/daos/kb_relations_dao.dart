@@ -18,36 +18,32 @@ class KbRelationsDao extends DatabaseAccessor<AppDatabase>
     required int relatedEntryId,
   }) async {
     final found =
-        await (select(kbRelations)..where(
-              (t) =>
-                  t.entryId.equals(entryId) &
-                  t.relatedEntryId.equals(relatedEntryId),
-            ))
+        await (select(kbRelations)
+              ..where(
+                (t) =>
+                    t.entryId.equals(entryId) &
+                    t.relatedEntryId.equals(relatedEntryId),
+              )
+              ..limit(1))
             .getSingleOrNull();
     return found != null;
   }
 
-  /// 建立双向关联，已存在则跳过。
+  /// 建立双向关联；两个方向分别检查，只补缺失的一行。
   Future<void> linkPair({
     required int entryId,
     required int relatedEntryId,
   }) async {
     if (entryId == relatedEntryId) return;
-    if (await existsPair(entryId: entryId, relatedEntryId: relatedEntryId)) {
-      return;
+    for (final (from, to) in [
+      (entryId, relatedEntryId),
+      (relatedEntryId, entryId),
+    ]) {
+      if (await existsPair(entryId: from, relatedEntryId: to)) continue;
+      await into(
+        kbRelations,
+      ).insert(KbRelationsCompanion.insert(entryId: from, relatedEntryId: to));
     }
-    await batch((b) {
-      b.insertAll(kbRelations, [
-        KbRelationsCompanion.insert(
-          entryId: entryId,
-          relatedEntryId: relatedEntryId,
-        ),
-        KbRelationsCompanion.insert(
-          entryId: relatedEntryId,
-          relatedEntryId: entryId,
-        ),
-      ]);
-    });
   }
 
   /// 删除条目时清理其全部关系行。

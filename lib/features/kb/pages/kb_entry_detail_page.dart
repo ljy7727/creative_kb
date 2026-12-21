@@ -8,9 +8,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/db/database.dart';
 import '../../../core/tasks/task_runner_provider.dart';
 import '../../../shared/empty_state.dart';
+import '../../../shared/theme.dart';
+import '../../../shared/workspace_frame.dart';
 import '../models/kb_schema.dart';
+import '../providers/kb_providers.dart';
 import '../services/kb_entry_service.dart';
-import '../services/kb_providers.dart';
 import '../services/kb_vector_task.dart';
 import '../widgets/kb_widgets.dart';
 
@@ -19,18 +21,35 @@ import '../widgets/kb_widgets.dart';
 /// 「未向量化」标记与手动补向量。
 /// 路由接线（集成收尾）：`RoutePaths.kbEntryDetail` →
 /// `KbEntryDetailPage(entryId: (args as Map)[RouteArgs.entryId] as int)`。
-class KbEntryDetailPage extends ConsumerStatefulWidget {
+class KbEntryDetailPage extends StatelessWidget {
   const KbEntryDetailPage({super.key, required this.entryId});
 
   final int entryId;
 
   @override
-  ConsumerState<KbEntryDetailPage> createState() => _KbEntryDetailPageState();
+  Widget build(BuildContext context) => KbEntryDetailView(entryId: entryId);
 }
 
-class _KbEntryDetailPageState extends ConsumerState<KbEntryDetailPage> {
+class KbEntryDetailView extends ConsumerStatefulWidget {
+  const KbEntryDetailView({
+    super.key,
+    required this.entryId,
+    this.onClose,
+    this.onDirtyChanged,
+  });
+
+  final int entryId;
+  final VoidCallback? onClose;
+  final ValueChanged<bool>? onDirtyChanged;
+
+  @override
+  ConsumerState<KbEntryDetailView> createState() => _KbEntryDetailViewState();
+}
+
+class _KbEntryDetailViewState extends ConsumerState<KbEntryDetailView> {
   bool _editing = false;
   bool _saving = false;
+  bool _dirty = false;
 
   // —— 编辑态（进入编辑时才创建控制器）。
   TextEditingController? _nameCtrl;
@@ -68,6 +87,16 @@ class _KbEntryDetailPageState extends ConsumerState<KbEntryDetailPage> {
     _extraCtrls = {};
   }
 
+  TextEditingController _extraController(Object? value) {
+    final controller = TextEditingController(text: '${value ?? ''}');
+    var previous = controller.text;
+    controller.addListener(() {
+      if (previous != controller.text) _markDirty();
+      previous = controller.text;
+    });
+    return controller;
+  }
+
   void _beginEdit(KbEntry entry, List<KbSchema> schemas) {
     _disposeEditControllers();
     final extra = decodeJsonObject(entry.extra);
@@ -79,7 +108,7 @@ class _KbEntryDetailPageState extends ConsumerState<KbEntryDetailPage> {
     _schemaId = known?.id;
     _extraCtrls = {
       for (final field in known?.fields ?? const <KbSchemaField>[])
-        field.key: TextEditingController(text: '${extra[field.key] ?? ''}'),
+        field.key: _extraController(extra[field.key]),
     };
     _nameCtrl = TextEditingController(text: entry.entryName);
     _categoryCtrl = TextEditingController(text: entry.categoryPath);
@@ -92,12 +121,22 @@ class _KbEntryDetailPageState extends ConsumerState<KbEntryDetailPage> {
       text: decodeStringList(entry.related).join('，'),
     );
     _credibility = entry.credibility;
+    _dirty = false;
+    widget.onDirtyChanged?.call(false);
     setState(() => _editing = true);
   }
 
   void _endEdit() {
     _disposeEditControllers();
+    _dirty = false;
+    widget.onDirtyChanged?.call(false);
     if (mounted) setState(() => _editing = false);
+  }
+
+  void _markDirty() {
+    if (_dirty) return;
+    _dirty = true;
+    widget.onDirtyChanged?.call(true);
   }
 
   Future<void> _save(KbEntry entry) async {
@@ -182,7 +221,12 @@ class _KbEntryDetailPageState extends ConsumerState<KbEntryDetailPage> {
     try {
       await ref.read(kbEntryServiceProvider).deleteEntry(widget.entryId);
       if (!mounted) return;
-      Navigator.of(context).pop();
+      if (widget.onClose != null) {
+        widget.onDirtyChanged?.call(false);
+        widget.onClose?.call();
+      } else {
+        Navigator.of(context).pop();
+      }
     } catch (e) {
       _toast('删除失败：$e');
     }
@@ -221,11 +265,33 @@ class _KbEntryDetailPageState extends ConsumerState<KbEntryDetailPage> {
   Widget build(BuildContext context) {
     final db = ref.watch(kbDbProvider);
     if (db == null) {
-      return const Scaffold(body: Center(child: Text('数据库尚未初始化')));
+      return WorkspaceDetail(
+        title: '条目详情',
+        onClose: widget.onClose,
+        body: const Center(child: Text('数据库尚未初始化')),
+      );
     }
-    final entries = ref.watch(kbEntriesStreamProvider).value;
+    final entriesAsync = ref.watch(kbEntriesStreamProvider);
+    if (entriesAsync.hasError && !entriesAsync.hasValue) {
+      return WorkspaceDetail(
+        title: '条目详情',
+        onClose: widget.onClose,
+        body: EmptyState(
+          icon: Icons.error_outline,
+          title: '读取失败',
+          hint: '${entriesAsync.error}',
+          actionLabel: '重试',
+          onAction: () => ref.invalidate(kbEntriesStreamProvider),
+        ),
+      );
+    }
+    final entries = entriesAsync.value;
     if (entries == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return WorkspaceDetail(
+        title: '条目详情',
+        onClose: widget.onClose,
+        body: const Center(child: CircularProgressIndicator()),
+      );
     }
     KbEntry? entry;
     for (final item in entries) {
@@ -235,14 +301,15 @@ class _KbEntryDetailPageState extends ConsumerState<KbEntryDetailPage> {
       }
     }
     if (entry == null) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('条目详情')),
+      return WorkspaceDetail(
+        title: '条目详情',
+        onClose: widget.onClose,
         body: EmptyState(
           icon: Icons.person_off_outlined,
           title: '条目不存在',
           hint: '可能已被删除。',
           actionLabel: '返回',
-          onAction: () => Navigator.of(context).pop(),
+          onAction: widget.onClose ?? () => Navigator.of(context).pop(),
         ),
       );
     }
@@ -254,63 +321,65 @@ class _KbEntryDetailPageState extends ConsumerState<KbEntryDetailPage> {
         ? schemaById(schemas, _schemaId!)
         : null;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_editing ? '编辑条目' : current.entryName),
-        actions: [
-          if (!_editing) ...[
-            IconButton(
-              tooltip: '编辑',
-              icon: const Icon(Icons.edit_outlined),
-              onPressed: () => _beginEdit(current, schemas),
-            ),
-            IconButton(
-              tooltip: '删除',
-              icon: const Icon(Icons.delete_outline),
-              onPressed: () => _confirmDelete(current),
-            ),
-          ] else ...[
-            TextButton(
-              onPressed: _saving ? null : _endEdit,
-              child: const Text('取消'),
-            ),
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: FilledButton(
-                onPressed: _saving ? null : () => _save(current),
-                child: Text(_saving ? '保存中…' : '保存'),
-              ),
-            ),
-          ],
-        ],
-      ),
-      body: _editing
-          ? AbsorbPointer(
-              absorbing: _saving,
-              child: _EditForm(
-                entry: current,
-                schemas: schemas,
-                schema: editSchema,
-                nameCtrl: _nameCtrl!,
-                categoryCtrl: _categoryCtrl!,
-                summaryCtrl: _summaryCtrl!,
-                contentCtrl: _contentCtrl!,
-                tagsCtrl: _tagsCtrl!,
-                relatedCtrl: _relatedCtrl!,
-                extraCtrls: _extraCtrls,
-                credibility: _credibility,
-                schemaId: editSchema?.id,
-                onPickCategory: _pickCategory,
-                onSchemaChanged: (id) =>
-                    _changeEditSchema(current, schemas, id),
-                onCredibilityChanged: (value) =>
-                    setState(() => _credibility = value),
-              ),
-            )
-          : _ViewBody(
+    final body = _editing
+        ? AbsorbPointer(
+            absorbing: _saving,
+            child: _EditForm(
               entry: current,
-              onVectorize: () => _vectorizeNow(current),
+              schemas: schemas,
+              schema: editSchema,
+              nameCtrl: _nameCtrl!,
+              categoryCtrl: _categoryCtrl!,
+              summaryCtrl: _summaryCtrl!,
+              contentCtrl: _contentCtrl!,
+              tagsCtrl: _tagsCtrl!,
+              relatedCtrl: _relatedCtrl!,
+              extraCtrls: _extraCtrls,
+              credibility: _credibility,
+              schemaId: editSchema?.id,
+              onPickCategory: _pickCategory,
+              onDirty: _markDirty,
+              onSchemaChanged: (id) {
+                _markDirty();
+                _changeEditSchema(current, schemas, id);
+              },
+              onCredibilityChanged: (value) {
+                _markDirty();
+                setState(() => _credibility = value);
+              },
             ),
+          )
+        : _ViewBody(entry: current, onVectorize: () => _vectorizeNow(current));
+    return WorkspaceDetail(
+      title: _editing ? '编辑条目' : current.entryName,
+      onClose: widget.onClose,
+      actions: [
+        if (!_editing) ...[
+          IconButton(
+            tooltip: '编辑',
+            icon: const Icon(Icons.edit_outlined),
+            onPressed: () => _beginEdit(current, schemas),
+          ),
+          IconButton(
+            tooltip: '删除',
+            icon: const Icon(Icons.delete_outline),
+            onPressed: () => _confirmDelete(current),
+          ),
+        ] else ...[
+          TextButton(
+            onPressed: _saving ? null : _endEdit,
+            child: const Text('取消'),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: AppTheme.controlGap),
+            child: FilledButton(
+              onPressed: _saving ? null : () => _save(current),
+              child: Text(_saving ? '保存中…' : '保存'),
+            ),
+          ),
+        ],
+      ],
+      body: body,
     );
   }
 
@@ -334,6 +403,7 @@ class _KbEntryDetailPageState extends ConsumerState<KbEntryDetailPage> {
       ),
     );
     if (picked != null && mounted && _editing && !_saving) {
+      _markDirty();
       _categoryCtrl?.text = picked;
     }
   }
@@ -346,9 +416,7 @@ class _KbEntryDetailPageState extends ConsumerState<KbEntryDetailPage> {
       final oldCtrls = _extraCtrls;
       _extraCtrls = {
         for (final field in next?.fields ?? const <KbSchemaField>[])
-          field.key:
-              oldCtrls[field.key] ??
-              TextEditingController(text: '${extra[field.key] ?? ''}'),
+          field.key: oldCtrls[field.key] ?? _extraController(extra[field.key]),
       };
       for (final key in oldCtrls.keys) {
         if (!_extraCtrls.containsKey(key)) oldCtrls[key]!.dispose();
@@ -357,7 +425,6 @@ class _KbEntryDetailPageState extends ConsumerState<KbEntryDetailPage> {
   }
 }
 
-/// 只读视图：概览 / Markdown 正文 / 扩展字段表 / 双向关联 / 向量化状态。
 class _ViewBody extends ConsumerStatefulWidget {
   const _ViewBody({required this.entry, required this.onVectorize});
 
@@ -418,30 +485,30 @@ class _ViewBodyState extends ConsumerState<_ViewBody> {
     final vectorizedFuture = _vectorFutureFor(entry.id, _reloadTick);
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
+      padding: AppTheme.scrollPadding(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _HeaderCard(entry: entry),
           if (entry.summary.isNotEmpty) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: AppTheme.panelGap),
             KbSectionCard(title: '概述', child: Text(entry.summary)),
           ],
           if (entry.contentMd.isNotEmpty) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: AppTheme.panelGap),
             KbSectionCard(
               title: '正文',
               child: MarkdownBody(data: entry.contentMd),
             ),
           ],
           if (extra.isNotEmpty) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: AppTheme.panelGap),
             KbSectionCard(
               title: '扩展字段',
               child: _ExtraTable(extra: extra, schema: schema),
             ),
           ],
-          const SizedBox(height: 12),
+          const SizedBox(height: AppTheme.panelGap),
           KbSectionCard(
             title: '双向关联',
             trailing: IconButton(
@@ -459,7 +526,7 @@ class _ViewBodyState extends ConsumerState<_ViewBody> {
                 if (snapshot.connectionState != ConnectionState.done) {
                   return const Center(
                     child: Padding(
-                      padding: EdgeInsets.all(8),
+                      padding: EdgeInsets.all(AppTheme.controlGap),
                       child: SizedBox(
                         width: 16,
                         height: 16,
@@ -484,7 +551,7 @@ class _ViewBodyState extends ConsumerState<_ViewBody> {
               },
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: AppTheme.panelGap),
           KbSectionCard(
             title: '语义向量',
             child: FutureBuilder<EntryEmbedding?>(
@@ -497,7 +564,7 @@ class _ViewBodyState extends ConsumerState<_ViewBody> {
                 }
                 if (configAsync.hasError) {
                   return Wrap(
-                    spacing: 8,
+                    spacing: AppTheme.controlGap,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       const Text('嵌入模型配置加载失败'),
@@ -520,32 +587,34 @@ class _ViewBodyState extends ConsumerState<_ViewBody> {
                 if (snapshot.connectionState == ConnectionState.done &&
                     row != null &&
                     row.model == config.model) {
-                  return const Row(
+                  return Row(
                     children: [
-                      Icon(Icons.check_circle, size: 16, color: Colors.green),
-                      SizedBox(width: 6),
-                      Text('已向量化，可参与语义检索'),
+                      Icon(
+                        Icons.check_circle,
+                        size: 16,
+                        color: AppTheme.success(context),
+                      ),
+                      const SizedBox(width: AppTheme.smallGap),
+                      const Expanded(child: Text('已向量化，可参与语义检索')),
                     ],
                   );
                 }
                 return Wrap(
-                  spacing: 10,
-                  runSpacing: 6,
+                  spacing: AppTheme.panelGap,
+                  runSpacing: AppTheme.smallGap,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
-                      ),
+                      padding: AppTheme.badgePadding,
                       decoration: BoxDecoration(
-                        color: Colors.orange.shade100,
-                        borderRadius: BorderRadius.circular(999),
+                        color: AppTheme.warning(context)
+                            .withValues(alpha: 0.12),
+                        borderRadius: AppTheme.pillCorners,
                       ),
                       child: Text(
                         '未向量化',
                         style: Theme.of(context).textTheme.labelSmall
-                            ?.copyWith(color: Colors.orange.shade900),
+                            ?.copyWith(color: AppTheme.warning(context)),
                       ),
                     ),
                     TextButton.icon(
@@ -572,7 +641,7 @@ class _ViewBodyState extends ConsumerState<_ViewBody> {
               },
             ),
           ),
-          const SizedBox(height: 32),
+          const SizedBox(height: AppTheme.largeGap),
         ],
       ),
     );
@@ -610,15 +679,15 @@ class _HeaderCard extends StatelessWidget {
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: AppTheme.pagePadding,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(entry.entryName, style: theme.textTheme.headlineSmall),
-            const SizedBox(height: 8),
+            const SizedBox(height: AppTheme.controlGap),
             Wrap(
-              spacing: 8,
-              runSpacing: 6,
+              spacing: AppTheme.controlGap,
+              runSpacing: AppTheme.smallGap,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 InputChip(
@@ -633,7 +702,7 @@ class _HeaderCard extends StatelessWidget {
               ],
             ),
             if (tags.isNotEmpty) ...[
-              const SizedBox(height: 8),
+              const SizedBox(height: AppTheme.controlGap),
               Text('标签：${tags.join(' · ')}', style: theme.textTheme.bodySmall),
             ],
           ],
@@ -662,7 +731,7 @@ class KbSectionCard extends StatelessWidget {
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: AppTheme.pagePadding,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -679,7 +748,7 @@ class KbSectionCard extends StatelessWidget {
                 ?trailing,
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: AppTheme.panelGap),
             child,
           ],
         ),
@@ -698,7 +767,7 @@ class _ExtraTable extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Table(
-      columnWidths: const {0: IntrinsicColumnWidth(), 1: FlexColumnWidth()},
+      columnWidths: const {0: FractionColumnWidth(0.34), 1: FlexColumnWidth()},
       border: TableBorder.symmetric(
         inside: BorderSide(color: theme.dividerColor, width: 0.5),
       ),
@@ -708,7 +777,10 @@ class _ExtraTable extends StatelessWidget {
           TableRow(
             children: [
               Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+                padding: const EdgeInsets.symmetric(
+                  vertical: AppTheme.smallGap,
+                  horizontal: AppTheme.smallGap,
+                ),
                 child: Text(
                   schema?.fieldByKey(key)?.label ?? key,
                   style: theme.textTheme.bodySmall?.copyWith(
@@ -717,7 +789,10 @@ class _ExtraTable extends StatelessWidget {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+                padding: const EdgeInsets.symmetric(
+                  vertical: AppTheme.smallGap,
+                  horizontal: AppTheme.smallGap,
+                ),
                 child: Text('${extra[key]}', style: theme.textTheme.bodyMedium),
               ),
             ],
@@ -743,6 +818,7 @@ class _EditForm extends StatelessWidget {
     required this.credibility,
     required this.schemaId,
     required this.onPickCategory,
+    required this.onDirty,
     required this.onSchemaChanged,
     required this.onCredibilityChanged,
   });
@@ -760,29 +836,32 @@ class _EditForm extends StatelessWidget {
   final Credibility? credibility;
   final String? schemaId;
   final Future<void> Function() onPickCategory;
+  final VoidCallback onDirty;
   final ValueChanged<String?> onSchemaChanged;
   final ValueChanged<Credibility?> onCredibilityChanged;
 
   @override
   Widget build(BuildContext context) {
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
+      padding: AppTheme.scrollPadding(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           TextFormField(
             controller: nameCtrl,
+            onChanged: (_) => onDirty(),
             decoration: const InputDecoration(
               labelText: '条目名称',
               border: OutlineInputBorder(),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: AppTheme.panelGap),
           Row(
             children: [
               Expanded(
                 child: TextFormField(
                   controller: categoryCtrl,
+                  onChanged: (_) => onDirty(),
                   decoration: const InputDecoration(
                     labelText: '分类路径（不存在将自动创建）',
                     border: OutlineInputBorder(),
@@ -796,8 +875,9 @@ class _EditForm extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: AppTheme.panelGap),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: schemaId,
             decoration: const InputDecoration(
               labelText: '适用 Schema（决定校验与扩展字段）',
@@ -807,23 +887,29 @@ class _EditForm extends StatelessWidget {
               for (final s in schemas)
                 DropdownMenuItem(
                   value: s.id,
-                  child: Text('${s.name}（${s.id}）'),
+                  child: Text(
+                    '${s.name}（${s.id}）',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
             ],
             onChanged: onSchemaChanged,
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: AppTheme.panelGap),
           TextFormField(
             controller: summaryCtrl,
+            onChanged: (_) => onDirty(),
             maxLines: 2,
             decoration: const InputDecoration(
               labelText: '概述',
               border: OutlineInputBorder(),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: AppTheme.panelGap),
           TextFormField(
             controller: contentCtrl,
+            onChanged: (_) => onDirty(),
             maxLines: 10,
             decoration: const InputDecoration(
               labelText: '正文（Markdown）',
@@ -831,23 +917,25 @@ class _EditForm extends StatelessWidget {
               border: OutlineInputBorder(),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: AppTheme.panelGap),
           TextFormField(
             controller: tagsCtrl,
+            onChanged: (_) => onDirty(),
             decoration: const InputDecoration(
               labelText: '标签（中文逗号分隔）',
               border: OutlineInputBorder(),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: AppTheme.panelGap),
           TextFormField(
             controller: relatedCtrl,
+            onChanged: (_) => onDirty(),
             decoration: const InputDecoration(
               labelText: '关联条目（名称，逗号分隔；未匹配的显示为待创建）',
               border: OutlineInputBorder(),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: AppTheme.panelGap),
           DropdownButtonFormField<Credibility?>(
             initialValue: credibility,
             decoration: const InputDecoration(
@@ -872,22 +960,22 @@ class _EditForm extends StatelessWidget {
             onChanged: onCredibilityChanged,
           ),
           if (schema != null && schema!.fields.isNotEmpty) ...[
-            const SizedBox(height: 16),
+            const SizedBox(height: AppTheme.sectionGap),
             Text(
               '扩展字段（${schema!.name}）',
               style: Theme.of(context).textTheme.titleSmall,
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: AppTheme.controlGap),
             for (final field in schema!.fields)
               Padding(
-                padding: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.only(bottom: AppTheme.panelGap),
                 child: KbSchemaFieldEditor(
                   field: field,
                   controller: extraCtrls[field.key],
                 ),
               ),
           ],
-          const SizedBox(height: 24),
+          const SizedBox(height: AppTheme.gutter),
         ],
       ),
     );

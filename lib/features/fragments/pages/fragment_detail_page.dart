@@ -8,8 +8,10 @@ import 'package:intl/intl.dart';
 
 import '../../../core/db/database.dart';
 import '../../../core/router.dart';
+import '../../../shared/breakpoints.dart';
 import '../../../shared/empty_state.dart';
 import '../../../shared/tag_chip_list.dart';
+import '../../../shared/theme.dart';
 import '../models/fragment_models.dart';
 import '../services/fragment_optimize_task.dart';
 import '../services/fragments_controller.dart';
@@ -89,9 +91,9 @@ class _DetailBody extends ConsumerWidget {
 
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1400),
+        constraints: const BoxConstraints(maxWidth: AppBreakpoints.maxContent),
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: AppTheme.pagePadding,
           children: [
             _HeaderCard(
               fragment: fragment,
@@ -102,7 +104,7 @@ class _DetailBody extends ConsumerWidget {
               onToPrompt: () => _pushNamed(context, RoutePaths.promptGenerate),
               onToKbEntry: () => _pushNamed(context, RoutePaths.kbIngest),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: AppTheme.panelGap),
             LayoutBuilder(
               builder: (context, constraints) {
                 final original = _OriginalCard(fragment: fragment);
@@ -116,13 +118,17 @@ class _DetailBody extends ConsumerWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(child: original),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: AppTheme.panelGap),
                       Expanded(child: optimized),
                     ],
                   );
                 }
                 return Column(
-                  children: [original, const SizedBox(height: 12), optimized],
+                  children: [
+                    original,
+                    const SizedBox(height: AppTheme.panelGap),
+                    optimized,
+                  ],
                 );
               },
             ),
@@ -171,6 +177,7 @@ class _DetailBody extends ConsumerWidget {
     final newText = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('编辑原始记录'),
         content: TextField(
           controller: controller,
@@ -223,7 +230,8 @@ class _DetailBody extends ConsumerWidget {
     );
     if (confirmed != true) return;
     await ref.read(fragmentsControllerProvider.notifier).delete(fragment.id);
-    if (context.mounted) Navigator.of(context).pop();
+    if (!context.mounted) return;
+    Navigator.of(context).pop();
   }
 }
 
@@ -255,7 +263,7 @@ class _HeaderCard extends StatelessWidget {
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: AppTheme.pagePadding,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -271,39 +279,39 @@ class _HeaderCard extends StatelessWidget {
               ],
             ),
             if (optimizing) ...[
-              const SizedBox(height: 8),
+              const SizedBox(height: AppTheme.controlGap),
               const LinearProgressIndicator(),
-              const SizedBox(height: 4),
+              const SizedBox(height: AppTheme.smallGap),
               Text('AI 优化中…', style: theme.textTheme.bodySmall),
             ],
-            const SizedBox(height: 8),
+            const SizedBox(height: AppTheme.controlGap),
             Text(
               '记录于 ${dateFormat.format(fragment.createdAt)}'
               ' · 来源：${fragment.source == FragmentSource.manual ? '手动录入' : 'AI 拆分'}',
               style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.outline,
+                color: AppTheme.tertiaryTextColor(context),
               ),
             ),
             if (meta != null && fragment.status != FragmentStatus.raw) ...[
-              const SizedBox(height: 4),
+              const SizedBox(height: AppTheme.smallGap),
               Text(
                 '模型 ${meta.model.isEmpty ? '-' : meta.model}'
                 ' · 强度 ${meta.presetCode}'
                 ' · 输入 ${meta.inputTokens} / 输出 ${meta.outputTokens} token'
                 ' · ${dateFormat.format(meta.ts)}',
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.outline,
+                  color: AppTheme.tertiaryTextColor(context),
                 ),
               ),
             ],
             if (decodeTags(fragment.tags).isNotEmpty) ...[
-              const SizedBox(height: 8),
+              const SizedBox(height: AppTheme.controlGap),
               TagChipList(tags: decodeTags(fragment.tags)),
             ],
-            const SizedBox(height: 12),
+            const SizedBox(height: AppTheme.panelGap),
             Wrap(
-              spacing: 8,
-              runSpacing: 8,
+              spacing: AppTheme.controlGap,
+              runSpacing: AppTheme.controlGap,
               children: [
                 OutlinedButton.icon(
                   onPressed: onToPrompt,
@@ -353,14 +361,14 @@ class _OriginalCard extends StatelessWidget {
     final theme = Theme.of(context);
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: AppTheme.pagePadding,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
                 const Icon(Icons.notes, size: 18),
-                const SizedBox(width: 6),
+                const SizedBox(width: AppTheme.smallGap),
                 Text('原始记录', style: theme.textTheme.titleSmall),
               ],
             ),
@@ -391,14 +399,14 @@ class _OptimizedCard extends StatelessWidget {
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: AppTheme.pagePadding,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
                 const Icon(Icons.auto_awesome, size: 18),
-                const SizedBox(width: 6),
+                const SizedBox(width: AppTheme.smallGap),
                 Text('AI 整理', style: theme.textTheme.titleSmall),
               ],
             ),
@@ -406,7 +414,7 @@ class _OptimizedCard extends StatelessWidget {
             if (item != null) ...[
               if ((item.context ?? '').isNotEmpty)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.only(bottom: AppTheme.controlGap),
                   child: Text(
                     '背景：${item.context}',
                     style: theme.textTheme.bodySmall?.copyWith(
@@ -416,7 +424,7 @@ class _OptimizedCard extends StatelessWidget {
                 ),
               MarkdownBody(data: item.content),
               if (item.tags.isNotEmpty) ...[
-                const SizedBox(height: 8),
+                const SizedBox(height: AppTheme.controlGap),
                 TagChipList(tags: item.tags),
               ],
             ] else if (fragment.status == FragmentStatus.failed) ...[
@@ -426,7 +434,7 @@ class _OptimizedCard extends StatelessWidget {
                   color: theme.colorScheme.error,
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: AppTheme.controlGap),
               Text(
                 '原始记录已保留，可点击「重新优化」换强度再试。',
                 style: theme.textTheme.bodySmall?.copyWith(

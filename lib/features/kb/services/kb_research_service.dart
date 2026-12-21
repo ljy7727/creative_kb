@@ -10,8 +10,8 @@ import '../../../core/db/database.dart';
 import '../../../core/llm/deepseek_tools.dart';
 import '../../../core/llm/llm_client.dart';
 import '../../../core/llm/providers.dart';
-import '../../../core/tasks/cost_estimator.dart';
 import '../../../core/storage/secure_keys.dart';
+import '../../../core/tasks/cost_estimator.dart';
 import 'kb_ingest_task.dart';
 
 /// 一次 AI 搜集的结果。
@@ -298,11 +298,12 @@ class KbResearchService {
     fetchedPages: fetchedPages,
   );
 
-  /// 挑选 DeepSeek 厂商：baseUrl 含 api.deepseek.com、已存 Key、有启用模型。
+  /// 挑选 DeepSeek 厂商：baseUrl 主机为 api.deepseek.com、已存 Key、有启用模型。
   /// 模型优先非 embedding 标签。
   Future<(ProviderRow, ModelRow)?> _pickDeepSeek() async {
     for (final provider in await _db.providersDao.getAll()) {
-      if (!provider.baseUrl.contains('api.deepseek.com')) continue;
+      // 精确比对主机名：「包含」会把 api.deepseek.com.evil.example 当成官方。
+      if (Uri.tryParse(provider.baseUrl)?.host != 'api.deepseek.com') continue;
       final keyRef = provider.keyRef;
       if (keyRef == null || keyRef.isEmpty) continue;
       final models = await _db.modelsDao.activeByProvider(provider.id);
@@ -331,7 +332,7 @@ class KbResearchService {
     if (fenced != null) text = fenced.group(1)!.trim();
     try {
       final decoded = jsonDecode(text);
-      Object? list = decoded is Map ? decoded['queries'] : decoded;
+      final Object? list = decoded is Map ? decoded['queries'] : decoded;
       if (list is List) {
         final queries = <String>[];
         for (final entry in list) {

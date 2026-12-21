@@ -5,7 +5,7 @@ import '../models/prompt_models.dart';
 import 'prompt_templates.dart';
 import 'prompt_variables.dart';
 
-/// AI 调用接缝：本模块只依赖该抽象。集成收尾（T7）把它适配到 core/llm 的
+/// AI 调用接缝：本模块只依赖该抽象。生产实现把它适配到 core/llm 的
 /// StructuredOutput/TaskRunner（JSON 围栏剥离、额度防护与 token 记账由 core
 /// 统一负责），实现后 override prompts_providers.promptAiInvokerProvider 即可。
 abstract interface class PromptAiInvoker {
@@ -256,12 +256,13 @@ class PromptAiService {
       final user = attempt == 0
           ? baseUser
           : '$baseUser\n\n注意：上一次输出未通过校验（$lastError），请严格按约定只输出 JSON。';
+      // 额度、Key、网络等调用失败直接上抛，只有输出格式不合约定才重试。
+      final raw = await _invoker.invoke(
+        systemPrompt: system,
+        userPrompt: user,
+        intensityCode: intensityCode,
+      );
       try {
-        final raw = await _invoker.invoke(
-          systemPrompt: system,
-          userPrompt: user,
-          intensityCode: intensityCode,
-        );
         return parse(raw);
       } on PromptAiException catch (error) {
         lastError = error.message;

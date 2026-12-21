@@ -4,7 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../../shared/breakpoints.dart';
 import '../../../shared/empty_state.dart';
+import '../../../shared/theme.dart';
+import '../../../shared/workspace_frame.dart';
 import '../../../shared/workspace_header.dart';
 import '../providers/books_providers.dart';
 import '../services/book_import_service.dart';
@@ -22,6 +25,7 @@ class _BooksPageState extends ConsumerState<BooksPage> {
   final _searchController = TextEditingController();
   String _keyword = '';
   bool _busy = false;
+  int? _selectedBookId;
 
   @override
   void dispose() {
@@ -29,7 +33,12 @@ class _BooksPageState extends ConsumerState<BooksPage> {
     super.dispose();
   }
 
-  Future<void> _openDetail(int bookId) async {
+  Future<void> _openDetail(int bookId, {bool? embedded}) async {
+    if (embedded ??
+        AppBreakpoints.hasMasterDetail(context, context.size?.width ?? 0)) {
+      setState(() => _selectedBookId = bookId);
+      return;
+    }
     await Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => BookDetailPage(bookId: bookId)),
     );
@@ -82,6 +91,7 @@ class _BooksPageState extends ConsumerState<BooksPage> {
     final url = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('从链接导入书籍'),
         content: SizedBox(
           width: 480,
@@ -176,150 +186,121 @@ class _BooksPageState extends ConsumerState<BooksPage> {
                           b.author.toLowerCase().contains(keyword),
                     )
                     .toList();
-          return Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1100),
-              child: CustomScrollView(
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                slivers: [
-                  SliverToBoxAdapter(
-                    child: WorkspaceHeader(
-                      title: '书籍',
-                      subtitle: '把参考读物与自己的作品，整理成随手可读的书架。',
-                      icon: Icons.auto_stories_outlined,
-                      actions: [
-                        FilledButton.icon(
-                          onPressed: _busy ? null : _createBook,
-                          icon: const Icon(Icons.add),
-                          label: const Text('新建书籍'),
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              final split = AppBreakpoints.hasMasterDetail(
+                context,
+                constraints.maxWidth,
+              );
+              final selectedId = _selectedBookId;
+              return MasterDetailLayout(
+                header: WorkspaceHeader(
+                  title: '书籍',
+                  subtitle: '把参考读物与自己的作品，整理成随手可读的书架。',
+                  icon: Icons.auto_stories_outlined,
+                  actions: [
+                    FilledButton.icon(
+                      onPressed: _busy ? null : _createBook,
+                      icon: const Icon(Icons.add),
+                      label: const Text('新建书籍'),
+                    ),
+                    MenuAnchor(
+                      builder: (context, controller, _) => OutlinedButton.icon(
+                        onPressed: _busy
+                            ? null
+                            : () => controller.isOpen
+                                  ? controller.close()
+                                  : controller.open(),
+                        icon: const Icon(Icons.file_download_outlined),
+                        label: Text(_busy ? '导入中…' : '导入书籍'),
+                      ),
+                      menuChildren: [
+                        MenuItemButton(
+                          onPressed: _busy ? null : _importFiles,
+                          child: const Text('从 TXT / MD 文件导入'),
                         ),
-                        MenuAnchor(
-                          builder: (context, controller, _) =>
-                              OutlinedButton.icon(
-                                onPressed: _busy
-                                    ? null
-                                    : () => controller.isOpen
-                                          ? controller.close()
-                                          : controller.open(),
-                                icon: const Icon(Icons.file_download_outlined),
-                                label: Text(_busy ? '导入中…' : '导入书籍'),
-                              ),
-                          menuChildren: [
-                            MenuItemButton(
-                              onPressed: _busy ? null : _importFiles,
-                              child: const Text('从 TXT / MD 文件导入'),
-                            ),
-                            MenuItemButton(
-                              onPressed: _busy ? null : _importUrlDialog,
-                              child: const Text('从网页链接导入'),
-                            ),
-                          ],
+                        MenuItemButton(
+                          onPressed: _busy ? null : _importUrlDialog,
+                          child: const Text('从网页链接导入'),
                         ),
                       ],
                     ),
-                  ),
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                    sliver: SliverToBoxAdapter(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          TextField(
-                            controller: _searchController,
-                            onChanged: (value) =>
-                                setState(() => _keyword = value),
-                            decoration: InputDecoration(
-                              prefixIcon: const Icon(Icons.search),
-                              hintText: '搜索书名或作者',
-                              suffixIcon: _keyword.isEmpty
-                                  ? null
-                                  : IconButton(
-                                      tooltip: '清空搜索',
-                                      onPressed: _clearSearch,
-                                      icon: const Icon(Icons.close),
-                                    ),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            keyword.isEmpty
-                                ? '共 ${books.length} 本 · 自建 ${books.where((b) => b.kind == 'self').length} · 导入 ${books.where((b) => b.kind == 'imported').length} · 内置 ${books.where((b) => b.kind == 'builtin').length}'
-                                : '找到 ${visible.length} / ${books.length} 本书',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                          if (_busy) ...[
-                            const SizedBox(height: 12),
-                            const LinearProgressIndicator(),
-                          ],
-                        ],
+                  ],
+                ),
+                filters: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: AppTheme.controlGap,
+                  children: [
+                    CommandSearchField(
+                      controller: _searchController,
+                      hintText: '搜索书名或作者',
+                      onChanged: (value) => setState(() => _keyword = value),
+                    ),
+                    Text(
+                      keyword.isEmpty
+                          ? '共 ${books.length} 本 · 自建 ${books.where((b) => b.kind == 'self').length} · 导入 ${books.where((b) => b.kind == 'imported').length} · 内置 ${books.where((b) => b.kind == 'builtin').length}'
+                          : '找到 ${visible.length} / ${books.length} 本书',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
-                  ),
-                  if (visible.isEmpty)
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: EmptyState(
-                        icon: Icons.auto_stories_outlined,
-                        title: books.isEmpty ? '书架还是空的' : '没有匹配的书籍',
-                        hint: books.isEmpty
-                            ? '新建自己的作品，或从 TXT/MD 文件、网页链接导入。'
-                            : '换个关键词，或清空搜索查看全部。',
-                        actionLabel: books.isEmpty ? '新建书籍' : '清空搜索',
-                        onAction: books.isEmpty
-                            ? _busy
-                                  ? null
-                                  : _createBook
-                            : _clearSearch,
+                    if (_busy) const LinearProgressIndicator(),
+                  ],
+                ),
+                empty: EmptyState(
+                  icon: Icons.auto_stories_outlined,
+                  title: books.isEmpty ? '书架还是空的' : '没有匹配的书籍',
+                  hint: books.isEmpty
+                      ? '新建自己的作品，或从 TXT/MD 文件、网页链接导入。'
+                      : '换个关键词，或清空搜索查看全部。',
+                  actionLabel: books.isEmpty ? '新建书籍' : '清空搜索',
+                  onAction: books.isEmpty
+                      ? _busy
+                            ? null
+                            : _createBook
+                      : _clearSearch,
+                ),
+                itemCount: visible.length,
+                itemBuilder: (context, index) {
+                  final book = visible[index];
+                  return Card(
+                    child: ListTile(
+                      selected: split && selectedId == book.id,
+                      contentPadding: AppTheme.toolbarPadding,
+                      leading: CircleAvatar(
+                        backgroundColor: theme.colorScheme.secondaryContainer,
+                        foregroundColor: theme.colorScheme.onSecondaryContainer,
+                        child: const Icon(Icons.auto_stories_outlined),
                       ),
-                    )
-                  else
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-                      sliver: SliverList.builder(
-                        itemCount: visible.length,
-                        itemBuilder: (context, index) {
-                          final book = visible[index];
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: Card(
-                              child: ListTile(
-                                contentPadding: const EdgeInsets.all(16),
-                                leading: CircleAvatar(
-                                  backgroundColor:
-                                      theme.colorScheme.secondaryContainer,
-                                  foregroundColor:
-                                      theme.colorScheme.onSecondaryContainer,
-                                  child: const Icon(
-                                    Icons.auto_stories_outlined,
-                                  ),
-                                ),
-                                title: Text(
-                                  book.title,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                subtitle: Padding(
-                                  padding: const EdgeInsets.only(top: 6),
-                                  child: Text(
-                                    [
-                                      if (book.author.isNotEmpty) book.author,
-                                      '${_kindLabel(book.kind)} · 更新 ${DateFormat('MM-dd HH:mm').format(book.updatedAt)}',
-                                    ].join('\n'),
-                                  ),
-                                ),
-                                onTap: () => _openDetail(book.id),
-                              ),
-                            ),
-                          );
-                        },
+                      title: Text(
+                        book.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                       ),
+                      subtitle: Padding(
+                        padding: const EdgeInsets.only(top: AppTheme.smallGap),
+                        child: Text(
+                          [
+                            if (book.author.isNotEmpty) book.author,
+                            '${_kindLabel(book.kind)} · 更新 ${DateFormat('MM-dd HH:mm').format(book.updatedAt)}',
+                          ].join('\n'),
+                        ),
+                      ),
+                      onTap: () => _openDetail(book.id, embedded: split),
                     ),
-                ],
-              ),
-            ),
+                  );
+                },
+                listWidth: 360,
+                prompt: '选择一本书查看章节',
+                detail: selectedId == null
+                    ? null
+                    : BookDetailView(
+                        key: ValueKey(selectedId),
+                        bookId: selectedId,
+                        onClose: () => setState(() => _selectedBookId = null),
+                      ),
+              );
+            },
           );
         },
       ),

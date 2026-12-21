@@ -184,7 +184,7 @@ class FragmentsController extends Notifier<FragmentsViewState> {
     );
 
     if (useAi) {
-      await optimize(id, intensityCode: intensityCode);
+      unawaited(optimize(id, intensityCode: intensityCode));
     }
     return true;
   }
@@ -246,7 +246,7 @@ class FragmentsController extends Notifier<FragmentsViewState> {
 
   AppDatabase? _database() {
     try {
-      return ref.watch(appDatabaseProvider);
+      return ref.read(appDatabaseProvider);
     } on ProviderException catch (error) {
       if (error.exception is UnimplementedError) return null;
       rethrow;

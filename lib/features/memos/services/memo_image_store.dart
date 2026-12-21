@@ -33,15 +33,17 @@ class MemoImageStore {
         '${DateTime.now().microsecondsSinceEpoch}_'
         '${_random.nextInt(1 << 20)}.$suffix';
     final path = p.join(dir.path, name);
-    await File(path).writeAsBytes(
-      await file.xFile.readAsBytes(),
-      flush: true,
-    );
+    await File(path).writeAsBytes(await file.xFile.readAsBytes(), flush: true);
     return path;
   }
 
   /// 删除图片（文件不存在时静默）。
+  /// 只删图片目录内的文件：路径来自数据库，导入的备份可能含任意路径。
   Future<void> delete(String path) async {
+    final dir = p.canonicalize(
+      p.join((await _baseDirResolver()).path, 'memos'),
+    );
+    if (!p.isWithin(dir, p.canonicalize(path))) return;
     try {
       final file = File(path);
       if (await file.exists()) await file.delete();

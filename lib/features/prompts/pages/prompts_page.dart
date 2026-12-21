@@ -3,7 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/db/database.dart';
 import '../../../core/router.dart';
+import '../../../shared/breakpoints.dart';
 import '../../../shared/empty_state.dart';
+import '../../../shared/theme.dart';
+import '../../../shared/workspace_frame.dart';
 import '../../../shared/workspace_header.dart';
 import '../models/prompt_models.dart';
 import '../providers/prompts_providers.dart';
@@ -21,6 +24,7 @@ class PromptsPage extends ConsumerStatefulWidget {
 
 class _PromptsPageState extends ConsumerState<PromptsPage> {
   final TextEditingController _searchController = TextEditingController();
+  int? _selectedPromptId;
 
   @override
   void dispose() {
@@ -28,10 +32,14 @@ class _PromptsPageState extends ConsumerState<PromptsPage> {
     super.dispose();
   }
 
-  void _openDetail(int promptId) {
+  void _openDetail(int promptId, {required bool embedded}) {
+    if (embedded) {
+      setState(() => _selectedPromptId = promptId);
+      return;
+    }
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        // 路由名与路由常量表一致，便于 T7 统一接线。
+        // 路由名与路由常量表一致。
         settings: const RouteSettings(name: RoutePaths.promptDetail),
         builder: (_) => PromptDetailPage(promptId: promptId),
       ),
@@ -52,8 +60,8 @@ class _PromptsPageState extends ConsumerState<PromptsPage> {
     showModalBottomSheet<void>(
       context: context,
       builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        child: ListView(
+          shrinkWrap: true,
           children: [
             ListTile(
               leading: const Icon(Icons.description_outlined),
@@ -86,176 +94,246 @@ class _PromptsPageState extends ConsumerState<PromptsPage> {
   Future<void> _showCreateDialog() async {
     await showDialog<void>(
       context: context,
+      barrierDismissible: false,
       builder: (_) => const _PromptCreateDialog(),
     );
   }
 
   Future<void> _confirmDelete(Prompt prompt) async {
-    final repository = ref.read(promptRepositoryProvider);
-    final messenger = ScaffoldMessenger.of(context);
-    final confirmed = await showDialog<bool>(
+    final removed = await deletePromptWithConfirmation(context, ref, prompt);
+    if (mounted && removed && _selectedPromptId == prompt.id) {
+      setState(() => _selectedPromptId = null);
+    }
+  }
+
+  void _chooseCategory(List<String> categories, String? current) {
+    final notifier = ref.read(promptFilterProvider.notifier);
+    showModalBottomSheet<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('删除提示词'),
-        content: Text('删除「${prompt.title}」将连同全部版本历史一起删除，确定吗？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-            ),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('删除'),
-          ),
-        ],
+      builder: (sheetContext) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final category in <String?>[null, ...categories])
+              ListTile(
+                selected: category == current,
+                title: Text(category ?? '全部分类'),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  notifier.setCategory(category);
+                },
+              ),
+          ],
+        ),
       ),
     );
-    if (confirmed != true) return;
-    await repository.remove(prompt.id);
-    messenger.showSnackBar(const SnackBar(content: Text('已删除')));
   }
 
   @override
   Widget build(BuildContext context) {
     final filter = ref.watch(promptFilterProvider);
     final listAsync = ref.watch(promptListProvider);
+    final aiReady = ref.watch(promptAiReadyProvider).value ?? false;
     final categories =
         ref.watch(promptCategoriesProvider).value ?? const <String>[];
 
     return Scaffold(
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          WorkspaceHeader(
-            title: '提示词',
-            subtitle: '把有效的表达，沉淀成可以反复使用的创作工具。',
-            icon: Icons.auto_awesome_outlined,
-            actions: [
-              FilledButton.icon(
-                onPressed: _showCreateMenu,
-                icon: const Icon(Icons.add),
-                label: const Text('新建'),
-              ),
-            ],
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: TextField(
-              controller: _searchController,
-              onChanged: ref.read(promptFilterProvider.notifier).setKeyword,
-              decoration: const InputDecoration(
-                hintText: '搜索标题或正文',
-                prefixIcon: Icon(Icons.search),
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                ChoiceChip(
-                  label: const Text('全部类型'),
-                  selected: filter.type == null,
-                  onSelected: (_) =>
-                      ref.read(promptFilterProvider.notifier).setType(null),
-                ),
-                for (final type in PromptType.values)
-                  ChoiceChip(
-                    label: Text(type.label),
-                    selected: filter.type == type,
-                    onSelected: (selected) => ref
-                        .read(promptFilterProvider.notifier)
-                        .setType(selected ? type : null),
-                  ),
-              ],
-            ),
-          ),
-          if (categories.isNotEmpty)
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 100),
-              child: SingleChildScrollView(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    children: [
-                      ChoiceChip(
-                        label: const Text('全部分类'),
-                        selected: filter.category == null,
-                        onSelected: (_) => ref
-                            .read(promptFilterProvider.notifier)
-                            .setCategory(null),
+      body: LayoutBuilder(
+        builder: (context, constraints) => listAsync.when(
+          skipLoadingOnReload: true,
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (error, _) => Center(child: Text('加载失败：$error')),
+          data: (prompts) {
+            final width = constraints.maxWidth;
+            final split = AppBreakpoints.hasMasterDetail(context, width);
+            final side =
+                AppBreakpoints.hasSidePanel(context, width) &&
+                (split || categories.length <= 12);
+            final notifier = ref.read(promptFilterProvider.notifier);
+            final filtered =
+                filter.keyword.isNotEmpty ||
+                filter.type != null ||
+                filter.category != null;
+            final selectedId = _selectedPromptId;
+            return MasterDetailLayout(
+              header: WorkspaceHeader(
+                title: '提示词',
+                subtitle: '把有效的表达，沉淀成可以反复使用的创作工具。',
+                icon: Icons.auto_awesome_outlined,
+                actions: [
+                  if (split)
+                    Tooltip(
+                      message: aiReady ? '' : '请先在设置中配置 API Key',
+                      child: OutlinedButton.icon(
+                        onPressed: aiReady ? _openGenerate : null,
+                        icon: const Icon(Icons.auto_awesome),
+                        label: const Text('从灵感碎片生成'),
                       ),
-                      for (final category in categories)
-                        ChoiceChip(
-                          label: Text(category),
-                          selected: filter.category == category,
-                          onSelected: (selected) => ref
-                              .read(promptFilterProvider.notifier)
-                              .setCategory(selected ? category : null),
+                    ),
+                  FilledButton.icon(
+                    onPressed: split ? _showCreateDialog : _showCreateMenu,
+                    icon: const Icon(Icons.add),
+                    label: const Text('新建'),
+                  ),
+                ],
+              ),
+              sidebar: side
+                  ? _PromptCategoryPane(
+                      filter: filter,
+                      categories: categories,
+                      showTypes: split,
+                    )
+                  : null,
+              filters: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: CommandSearchField(
+                          controller: _searchController,
+                          hintText: '搜索标题或正文',
+                          onChanged: notifier.setKeyword,
                         ),
+                      ),
+                      if (!side && categories.isNotEmpty) ...[
+                        const SizedBox(width: AppTheme.controlGap),
+                        IconButton.outlined(
+                          tooltip: filter.category ?? '分类',
+                          isSelected: filter.category != null,
+                          onPressed: () =>
+                              _chooseCategory(categories, filter.category),
+                          icon: const Icon(Icons.folder_outlined),
+                        ),
+                      ],
                     ],
                   ),
-                ),
+                  if (!split)
+                    FilterChipRow(
+                      children: [
+                        ChoiceChip(
+                          label: const Text('全部类型'),
+                          selected: filter.type == null,
+                          onSelected: (_) => notifier.setType(null),
+                        ),
+                        for (final type in PromptType.values)
+                          ChoiceChip(
+                            label: Text(type.label),
+                            selected: filter.type == type,
+                            onSelected: (selected) =>
+                                notifier.setType(selected ? type : null),
+                          ),
+                        if (!side && filter.category != null)
+                          InputChip(
+                            label: Text(filter.category!),
+                            onDeleted: () => notifier.setCategory(null),
+                          ),
+                      ],
+                    ),
+                ],
               ),
-            ),
-          const SizedBox(height: 8),
-          Expanded(
-            child: listAsync.when(
-              skipLoadingOnReload: true,
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (error, _) => Center(child: Text('加载失败：$error')),
-              data: (prompts) {
-                if (prompts.isEmpty) {
-                  final filtered =
-                      filter.keyword.isNotEmpty ||
-                      filter.type != null ||
-                      filter.category != null;
-                  return EmptyState(
-                    icon: Icons.auto_awesome_outlined,
-                    title: filtered ? '没有匹配的提示词' : '还没有提示词',
-                    hint: filtered
-                        ? '更换关键词，或清除类型与分类筛选。'
-                        : '从模板开始，或用灵感碎片生成 3 个风格版本。',
-                    actionLabel: filtered ? '清除筛选' : '从模板新建',
-                    onAction: filtered
-                        ? () {
-                            _searchController.clear();
-                            final notifier = ref.read(
-                              promptFilterProvider.notifier,
-                            );
-                            notifier.setKeyword('');
-                            notifier.setType(null);
-                            notifier.setCategory(null);
-                          }
-                        : _showCreateDialog,
-                  );
-                }
-                return ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-                  itemCount: prompts.length,
-                  itemBuilder: (context, index) {
-                    final prompt = prompts[index];
-                    return _PromptTile(
-                      prompt: prompt,
-                      onTap: () => _openDetail(prompt.id),
-                      onDelete: () => _confirmDelete(prompt),
-                    );
-                  },
+              itemCount: prompts.length,
+              itemBuilder: (_, index) {
+                final prompt = prompts[index];
+                return _PromptTile(
+                  prompt: prompt,
+                  selected: split && selectedId == prompt.id,
+                  onTap: () => _openDetail(prompt.id, embedded: split),
+                  onDelete: () => _confirmDelete(prompt),
                 );
               },
-            ),
-          ),
-        ],
+              empty: EmptyState(
+                compact: split,
+                icon: Icons.auto_awesome_outlined,
+                title: filtered ? '没有匹配的提示词' : '还没有提示词',
+                hint: filtered
+                    ? '更换关键词，或清除类型与分类筛选。'
+                    : '从模板开始，或用灵感碎片生成 3 个风格版本。',
+                actionLabel: filtered ? '清除筛选' : '从模板新建',
+                onAction: filtered
+                    ? () {
+                        _searchController.clear();
+                        notifier.setKeyword('');
+                        notifier.setType(null);
+                        notifier.setCategory(null);
+                      }
+                    : _showCreateDialog,
+              ),
+              prompt: '选择一条提示词查看详情',
+              detail: selectedId == null
+                  ? null
+                  : PromptDetailView(
+                      key: ValueKey(selectedId),
+                      promptId: selectedId,
+                      onClose: () => setState(() => _selectedPromptId = null),
+                    ),
+            );
+          },
+        ),
       ),
+    );
+  }
+}
+
+class _PromptCategoryPane extends ConsumerWidget {
+  const _PromptCategoryPane({
+    required this.filter,
+    required this.categories,
+    required this.showTypes,
+  });
+
+  final PromptFilterState filter;
+  final List<String> categories;
+  final bool showTypes;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final notifier = ref.read(promptFilterProvider.notifier);
+    return ListView(
+      primary: false,
+      padding: AppTheme.compactPagePadding,
+      children: [
+        if (showTypes) ...[
+          Text('类型', style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: AppTheme.controlGap),
+          ListTile(
+            dense: true,
+            selected: filter.type == null,
+            title: const Text('全部类型'),
+            onTap: () => notifier.setType(null),
+          ),
+          for (final type in PromptType.values)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              selected: filter.type == type,
+              leading: Icon(
+                type == PromptType.novel
+                    ? Icons.menu_book_outlined
+                    : type == PromptType.image
+                    ? Icons.image_outlined
+                    : Icons.smart_toy_outlined,
+              ),
+              title: Text(type.label),
+              onTap: () => notifier.setType(filter.type == type ? null : type),
+            ),
+          const Divider(),
+        ],
+        Text('分类', style: Theme.of(context).textTheme.titleSmall),
+        ListTile(
+          dense: true,
+          selected: filter.category == null,
+          title: const Text('全部分类'),
+          onTap: () => notifier.setCategory(null),
+        ),
+        for (final category in categories)
+          ListTile(
+            dense: true,
+            selected: filter.category == category,
+            title: Text(category, maxLines: 2, overflow: TextOverflow.ellipsis),
+            onTap: () => notifier.setCategory(category),
+          ),
+      ],
     );
   }
 }
@@ -263,11 +341,13 @@ class _PromptsPageState extends ConsumerState<PromptsPage> {
 class _PromptTile extends StatelessWidget {
   const _PromptTile({
     required this.prompt,
+    required this.selected,
     required this.onTap,
     required this.onDelete,
   });
 
   final Prompt prompt;
+  final bool selected;
   final VoidCallback onTap;
   final VoidCallback onDelete;
 
@@ -279,13 +359,13 @@ class _PromptTile extends StatelessWidget {
         ? '未分类'
         : prompt.category!;
     return Card(
-      margin: const EdgeInsets.only(bottom: 10),
+      color: selected ? theme.colorScheme.primaryContainer : null,
       child: Column(
         children: [
           InkWell(
             onTap: onTap,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              padding: AppTheme.toolbarPadding,
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -299,14 +379,14 @@ class _PromptTile extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.titleMedium,
                         ),
-                        const SizedBox(height: 2),
+                        const SizedBox(height: AppTheme.tinyGap),
                         Text(
                           '${prompt.type.label} · $category · $variableCount 个变量',
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
                         ),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: AppTheme.smallGap),
                         Text(
                           prompt.body,
                           maxLines: 2,
@@ -316,7 +396,7 @@ class _PromptTile extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: AppTheme.controlGap),
                   PopupMenuButton<String>(
                     tooltip: '更多操作',
                     onSelected: (action) {
@@ -361,27 +441,36 @@ class _PromptCreateDialogState extends ConsumerState<_PromptCreateDialog> {
     super.dispose();
   }
 
+  /// 防止双击「保存」重复写入。
+  bool _saving = false;
+
   Future<void> _save() async {
-    final title = _titleController.text.trim();
-    final body = _bodyController.text.trim();
-    if (title.isEmpty || body.isEmpty) {
+    if (_saving) return;
+    _saving = true;
+    try {
+      final title = _titleController.text.trim();
+      final body = _bodyController.text.trim();
+      if (title.isEmpty || body.isEmpty) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('标题与正文不能为空')));
+        return;
+      }
+      final category = _categoryController.text.trim();
+      await ref
+          .read(promptRepositoryProvider)
+          .create(
+            title: title,
+            type: _type,
+            body: body,
+            category: category.isEmpty ? null : category,
+          );
+      if (!mounted) return;
+      Navigator.of(context).pop();
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('标题与正文不能为空')));
-      return;
+          .showSnackBar(const SnackBar(content: Text('已保存')));
+    } finally {
+      _saving = false;
     }
-    final category = _categoryController.text.trim();
-    await ref
-        .read(promptRepositoryProvider)
-        .create(
-          title: title,
-          type: _type,
-          body: body,
-          category: category.isEmpty ? null : category,
-        );
-    if (!mounted) return;
-    Navigator.of(context).pop();
-    ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('已保存')));
   }
 
   @override
@@ -395,22 +484,25 @@ class _PromptCreateDialogState extends ConsumerState<_PromptCreateDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SegmentedButton<PromptType>(
-                segments: [
-                  for (final template in PromptSkeletonTemplates.all)
-                    ButtonSegment(
-                      value: template.type,
-                      label: Text(template.name),
-                    ),
-                ],
-                selected: {_type},
-                onSelectionChanged: (selection) => setState(() {
-                  _type = selection.first;
-                  _bodyController.text = PromptSkeletonTemplates.byType(_type)
-                      .render();
-                }),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SegmentedButton<PromptType>(
+                  segments: [
+                    for (final template in PromptSkeletonTemplates.all)
+                      ButtonSegment(
+                        value: template.type,
+                        label: Text(template.name),
+                      ),
+                  ],
+                  selected: {_type},
+                  onSelectionChanged: (selection) => setState(() {
+                    _type = selection.first;
+                    _bodyController.text = PromptSkeletonTemplates.byType(_type)
+                        .render();
+                  }),
+                ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: AppTheme.panelGap),
               TextField(
                 controller: _titleController,
                 decoration: const InputDecoration(
@@ -418,7 +510,7 @@ class _PromptCreateDialogState extends ConsumerState<_PromptCreateDialog> {
                   border: OutlineInputBorder(),
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: AppTheme.controlGap),
               TextField(
                 controller: _categoryController,
                 decoration: const InputDecoration(
@@ -426,7 +518,7 @@ class _PromptCreateDialogState extends ConsumerState<_PromptCreateDialog> {
                   border: OutlineInputBorder(),
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: AppTheme.controlGap),
               TextField(
                 controller: _bodyController,
                 minLines: 8,

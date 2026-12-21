@@ -124,6 +124,11 @@ void main() {
       expect(params.cappedMaxTokens(2048).maxTokens, 2048);
       expect(params.cappedMaxTokens(0).maxTokens, 8192, reason: '无效上限不封顶');
       expect(params.cappedMaxTokens(9999).maxTokens, 8192);
+      expect(
+        const OptimizeParams().cappedMaxTokens(2048).maxTokens,
+        2048,
+        reason: '预设未设上限时也要受单次上限约束',
+      );
     });
 
     test('mergeTags 用户标签在前、去重保序；decodeTags 容忍损坏', () {

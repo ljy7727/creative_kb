@@ -87,7 +87,10 @@ class TaskContext {
   /// 当前尝试次数（1 起）。
   int get attempt => _attempt;
 
-  bool get isCancelled => _isCancelled();
+  /// 已超时放弃：旧执行仍在跑，借 [isCancelled] 通知它别再写库。
+  bool _abandoned = false;
+
+  bool get isCancelled => _abandoned || _isCancelled();
 
   void throwIfCancelled() {
     if (isCancelled) throw const TaskCancelledException();
@@ -126,7 +129,10 @@ class TaskRunner {
   }) : _ledger = ledger ?? UsageLedger(_db),
        _sleep = sleep ?? ((delay) => Future<void>.delayed(delay)),
        _isRetryable =
-           isRetryable ?? ((error) => error is! NonRetryableTaskError);
+           isRetryable ??
+           // 超时后旧执行无法中止，重试会与它并发写库、重复计费。
+           ((error) =>
+               error is! NonRetryableTaskError && error is! TimeoutException);
 
   final AppDatabase _db;
   final UsageLedger _ledger;
@@ -143,13 +149,23 @@ class TaskRunner {
   final _pendingIds = Queue<int>();
   final _completers = <int, Completer<TaskQueueItem>>{};
   final _cancelRequested = <int>{};
+
+  /// 上个会话遗留、但处理器尚未注册的任务：taskType → 任务 id，注册后再执行。
+  final _parked = <String, List<int>>{};
+  final _restoredIds = <int>{};
   int? _runningId;
   bool _draining = false;
   bool _started = false;
 
   /// 注册任务处理器（同 taskType 后注册覆盖前者）。
-  void registerHandler(String taskType, TaskHandler handler) =>
-      _handlers[taskType] = handler;
+  void registerHandler(String taskType, TaskHandler handler) {
+    _handlers[taskType] = handler;
+    final parked = _parked.remove(taskType);
+    if (parked != null) {
+      _pendingIds.addAll(parked);
+      _kick();
+    }
+  }
 
   /// 启动：重置上次异常退出遗留的 running → pending，并把持久化任务装回内存队列。
   Future<void> start() async {
@@ -158,7 +174,10 @@ class TaskRunner {
     await _queueDao.resetRunningToPending();
     final restored = await _queueDao.pending(limit: 100000);
     for (final row in restored) {
-      _completers.putIfAbsent(row.id, Completer<TaskQueueItem>.new);
+      // 启动读库期间可能已有新任务入队，避免同一任务排两次。
+      if (_completers.containsKey(row.id)) continue;
+      _completers[row.id] = Completer<TaskQueueItem>();
+      _restoredIds.add(row.id);
       _pendingIds.addLast(row.id);
     }
     _kick();
@@ -201,7 +220,10 @@ class TaskRunner {
       await _queueDao.markCancelled(id);
       return true;
     }
-    final wasQueued = _pendingIds.remove(id);
+    var wasQueued = _pendingIds.remove(id);
+    for (final ids in _parked.values) {
+      if (ids.remove(id)) wasQueued = true;
+    }
     final row = await _queueDao.byId(id);
     if (row == null) return false;
     if (row.status != QueueTaskStatus.pending &&
@@ -209,8 +231,10 @@ class TaskRunner {
       if (wasQueued) _pendingIds.addFirst(id);
       return false;
     }
+    // 任务可能正处在出队后、开跑前的间隙：由 _runOne 的检查负责拦下。
     _cancelRequested.add(id);
     await _queueDao.markCancelled(id);
+    if (wasQueued) _cancelRequested.remove(id);
     await _completeWithRow(id);
     return true;
   }
@@ -244,7 +268,14 @@ class TaskRunner {
 
   Future<void> _runOne(int id) async {
     final row = await _queueDao.byId(id);
-    if (row == null || row.status != QueueTaskStatus.pending) return;
+    if (row == null || row.status != QueueTaskStatus.pending) {
+      _cancelRequested.remove(id);
+      return;
+    }
+    if (_restoredIds.remove(id) && !_handlers.containsKey(row.taskType)) {
+      (_parked[row.taskType] ??= []).add(id);
+      return;
+    }
 
     // 日额度防护：执行前查当日累计，超限直接拦截（docs/01 第三节）。
     final quota = await _ledger.dailyUsage();
@@ -261,8 +292,9 @@ class TaskRunner {
     }
 
     final cap = await _ledger.singleTaskTokenCap();
-    await _queueDao.markRunning(id);
+    if (_cancelRequested.remove(id)) return; // cancel 已落库并通知等待者
     _runningId = id;
+    await _queueDao.markRunning(id);
     final startedAt = DateTime.now();
     final context = TaskContext._(
       id,
@@ -273,6 +305,11 @@ class TaskRunner {
       () => _cancelRequested.contains(id),
     );
     try {
+      // 标记运行中期间到达的取消请求。
+      if (_cancelRequested.remove(id)) {
+        await _finishCancelled(context);
+        return;
+      }
       var attempt = 0;
       while (true) {
         attempt++;
@@ -290,6 +327,7 @@ class TaskRunner {
           }
           return;
         } catch (error) {
+          if (error is TimeoutException) context._abandoned = true;
           if (_cancelRequested.remove(id)) {
             await _finishCancelled(context);
             return;
@@ -297,6 +335,10 @@ class TaskRunner {
           if (attempt <= maxRetries && _isRetryable(error)) {
             await _queueDao.incrementRetries(id);
             await _sleep(backoffDelay(attempt));
+            if (_cancelRequested.remove(id)) {
+              await _finishCancelled(context);
+              return;
+            }
             continue;
           }
           await _finishFailure(context, error, startedAt);
@@ -390,9 +432,14 @@ class TaskRunner {
   }
 
   Future<void> _completeWithRow(int id) async {
-    final completer = _completers[id];
-    if (completer == null || completer.isCompleted) return;
     final row = await _queueDao.byId(id);
-    if (row != null && !completer.isCompleted) completer.complete(row);
+    // 完成即移除，之后 whenFinished 直接查库，长时间运行不累积。
+    final completer = _completers.remove(id);
+    if (completer == null || completer.isCompleted) return;
+    if (row == null) {
+      completer.completeError(StateError('任务不存在：$id'));
+    } else {
+      completer.complete(row);
+    }
   }
 }

@@ -62,7 +62,10 @@ abstract final class ModelTagger {
     caseSensitive: false,
   );
   static final RegExp _embedding = RegExp(r'embed', caseSensitive: false);
-  static final RegExp _vision = RegExp(r'vl|vision|4v|omni', caseSensitive: false);
+  static final RegExp _vision = RegExp(
+    r'vl|vision|4v|omni',
+    caseSensitive: false,
+  );
 
   static List<String> tag(String modelId) {
     if (_embedding.hasMatch(modelId)) return const [ModelTags.embedding];
@@ -162,12 +165,6 @@ class ModelCatalog {
     }
     return result;
   }
-
-  /// 某厂商已入库模型（带已存标签，含用户手动修正）。
-  Future<List<ModelInfo>> storedModels(int providerId) async => [
-    for (final row in await _db.modelsDao.byProvider(providerId))
-      modelInfoFromRow(row),
-  ];
 
   /// 手动改标签（docs/02 A3：isActive 保持、tags 覆盖）。
   Future<void> setTags(int modelRowId, List<String> tags) =>

@@ -5,20 +5,32 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/theme.dart';
+import '../../../shared/workspace_frame.dart';
 import '../providers/passwords_providers.dart';
 import '../services/password_service.dart';
 import 'password_edit_page.dart';
 
-class PasswordDetailPage extends ConsumerStatefulWidget {
+class PasswordDetailPage extends StatelessWidget {
   const PasswordDetailPage({super.key, required this.entryId});
 
   final int entryId;
 
   @override
-  ConsumerState<PasswordDetailPage> createState() => _PasswordDetailPageState();
+  Widget build(BuildContext context) => PasswordDetailView(entryId: entryId);
 }
 
-class _PasswordDetailPageState extends ConsumerState<PasswordDetailPage> {
+class PasswordDetailView extends ConsumerStatefulWidget {
+  const PasswordDetailView({super.key, required this.entryId, this.onClose});
+
+  final int entryId;
+  final VoidCallback? onClose;
+
+  @override
+  ConsumerState<PasswordDetailView> createState() => _PasswordDetailViewState();
+}
+
+class _PasswordDetailViewState extends ConsumerState<PasswordDetailView> {
   PasswordEntryView? _entry;
   bool _loading = true;
   String? _error;
@@ -89,7 +101,12 @@ class _PasswordDetailPageState extends ConsumerState<PasswordDetailPage> {
     );
     if (confirmed != true) return;
     await ref.read(passwordServiceProvider).delete(entry.id);
-    if (mounted) Navigator.of(context).pop();
+    if (!mounted) return;
+    if (widget.onClose != null) {
+      widget.onClose?.call();
+    } else {
+      Navigator.of(context).pop();
+    }
   }
 
   Future<void> _edit() async {
@@ -98,104 +115,105 @@ class _PasswordDetailPageState extends ConsumerState<PasswordDetailPage> {
         builder: (_) => PasswordEditPage(entryId: widget.entryId),
       ),
     );
-    await _load();
+    if (mounted) await _load();
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final entry = _entry;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(entry?.name ?? '密码本'),
-        actions: [
-          if (entry != null) ...[
-            IconButton(
-              tooltip: '编辑',
-              onPressed: _edit,
-              icon: const Icon(Icons.edit_outlined),
-            ),
-            IconButton(
-              tooltip: '删除',
-              onPressed: _delete,
-              icon: const Icon(Icons.delete_outline),
-            ),
-          ],
-        ],
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-          ? Center(child: Text(_error!))
-          : Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 800),
-                child: ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    if (entry!.fields.isEmpty)
-                      const Card(
-                        child: ListTile(
-                          title: Text('暂无字段'),
-                          subtitle: Text('点右上角编辑，添加账号、密码等自定义项。'),
+    final body = _loading
+        ? const Center(child: CircularProgressIndicator())
+        : _error != null
+        ? Center(child: Text(_error!))
+        : Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 800),
+              child: ListView(
+                padding: AppTheme.pagePadding,
+                children: [
+                  if (entry!.fields.isEmpty)
+                    const Card(
+                      child: ListTile(
+                        title: Text('暂无字段'),
+                        subtitle: Text('点右上角编辑，添加账号、密码等自定义项。'),
+                      ),
+                    )
+                  else
+                    for (final field in entry.fields)
+                      Card(
+                        margin: const EdgeInsets.only(
+                          bottom: AppTheme.controlGap,
                         ),
-                      )
-                    else
-                      for (final field in entry.fields)
-                        Card(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          child: ListTile(
-                            title: Text(
-                              field.label.isEmpty ? '（未命名）' : field.label,
+                        child: ListTile(
+                          title: Text(
+                            field.label.isEmpty ? '（未命名）' : field.label,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          subtitle: GestureDetector(
+                            // 双击复制该字段的值（需求：双击 123 即复制）。
+                            onDoubleTap: () => _copy(field.label, field.value),
+                            child: Tooltip(
+                              message: '双击复制',
+                              waitDuration: const Duration(milliseconds: 400),
+                              child: SelectableText(
+                                field.value,
+                                style: theme.textTheme.titleMedium,
+                              ),
+                            ),
+                          ),
+                          trailing: IconButton(
+                            tooltip: '复制',
+                            onPressed: () => _copy(field.label, field.value),
+                            icon: const Icon(Icons.copy_outlined),
+                          ),
+                        ),
+                      ),
+                  if (entry.note.isNotEmpty) ...[
+                    const SizedBox(height: AppTheme.controlGap),
+                    Card(
+                      child: Padding(
+                        padding: AppTheme.compactPagePadding,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '备注',
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: theme.colorScheme.onSurfaceVariant,
                               ),
                             ),
-                            subtitle: GestureDetector(
-                              // 双击复制该字段的值（需求：双击 123 即复制）。
-                              onDoubleTap: () =>
-                                  _copy(field.label, field.value),
-                              child: Tooltip(
-                                message: '双击复制',
-                                waitDuration: const Duration(milliseconds: 400),
-                                child: SelectableText(
-                                  field.value,
-                                  style: theme.textTheme.titleMedium,
-                                ),
-                              ),
-                            ),
-                            trailing: IconButton(
-                              tooltip: '复制',
-                              onPressed: () => _copy(field.label, field.value),
-                              icon: const Icon(Icons.copy_outlined),
-                            ),
-                          ),
-                        ),
-                    if (entry.note.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '备注',
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              SelectableText(entry.note),
-                            ],
-                          ),
+                            const SizedBox(height: AppTheme.smallGap),
+                            SelectableText(entry.note),
+                          ],
                         ),
                       ),
-                    ],
+                    ),
                   ],
-                ),
+                ],
               ),
             ),
+          );
+    return WorkspaceDetail(
+      title: entry?.name ?? '密码本',
+      onClose: widget.onClose,
+      actions: [
+        if (entry != null) ...[
+          IconButton(
+            tooltip: '编辑',
+            onPressed: _edit,
+            icon: const Icon(Icons.edit_outlined),
+          ),
+          IconButton(
+            tooltip: '删除',
+            onPressed: _delete,
+            icon: const Icon(Icons.delete_outline),
+          ),
+        ],
+      ],
+      body: body,
     );
   }
 }

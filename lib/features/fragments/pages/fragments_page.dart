@@ -1,6 +1,4 @@
 // 模块B 灵感碎片首页（docs/02 B1/B2/B3）：
-// 顶部常驻录入区（多行输入、Enter 换行、Ctrl+Enter 提交、AI 优化复选框、
-// 强度选择器、标签快速输入）+ 标签筛选/关键词搜索 + 时间倒序列表。
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,8 +9,11 @@ import 'package:intl/intl.dart';
 
 import '../../../core/db/database.dart';
 import '../../../core/router.dart';
+import '../../../shared/breakpoints.dart';
 import '../../../shared/empty_state.dart';
 import '../../../shared/tag_chip_list.dart';
+import '../../../shared/theme.dart';
+import '../../../shared/workspace_frame.dart';
 import '../../../shared/workspace_header.dart';
 import '../models/fragment_models.dart';
 import '../services/fragment_ai_invoker.dart';
@@ -33,7 +34,9 @@ class _FragmentsPageState extends ConsumerState<FragmentsPage> {
   final _searchController = TextEditingController();
   bool _useAi = true;
   String? _intensityCode;
+  bool _showOptions = false;
   bool _ocrBusy = false;
+  bool _submitting = false;
   static const _ocrMimeByExt = <String, String>{
     'png': 'image/png',
     'webp': 'image/webp',
@@ -67,6 +70,16 @@ class _FragmentsPageState extends ConsumerState<FragmentsPage> {
   }
 
   Future<void> _submit() async {
+    if (_submitting) return;
+    _submitting = true;
+    try {
+      await _submitOnce();
+    } finally {
+      _submitting = false;
+    }
+  }
+
+  Future<void> _submitOnce() async {
     final view = ref.read(fragmentsControllerProvider);
     if (!view.dbReady) return;
     final notifier = ref.read(fragmentsControllerProvider.notifier);
@@ -156,64 +169,100 @@ class _FragmentsPageState extends ConsumerState<FragmentsPage> {
     final aiDisabledReason = _aiDisabledReason(aiContext);
     final visible = filterFragments(view.fragments, view.filter);
     final allTags = collectTags(view.fragments);
+    final notifier = ref.read(fragmentsControllerProvider.notifier);
     final dateFormat = DateFormat('yyyy-MM-dd HH:mm');
-
     return Scaffold(
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1100),
-          child: CustomScrollView(
-            slivers: [
-              SliverToBoxAdapter(
-                child: WorkspaceHeader(
-                  title: '灵感',
-                  subtitle: '先捕捉，再打磨。让一闪而过的想法成为创作起点。',
-                  icon: Icons.lightbulb_outline_rounded,
-                  trailing: Chip(label: Text('${view.fragments.length} 条')),
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final width = constraints.maxWidth;
+          final side = AppBreakpoints.hasSidePanel(context, width);
+          final mobile =
+              AppBreakpoints.shellWidth(context, width) <
+              AppBreakpoints.railMin;
+          final header = WorkspaceHeader(
+            title: '灵感',
+            subtitle: '先捕捉，再打磨。让一闪而过的想法成为创作起点。',
+            icon: Icons.lightbulb_outline_rounded,
+            count: '${view.fragments.length} 条',
+            actions: [
+              if (mobile)
+                TextButton.icon(
+                  onPressed: () => setState(() => _showOptions = !_showOptions),
+                  label: const Text('保存选项'),
+                  icon: Icon(
+                    _showOptions ? Icons.expand_less : Icons.expand_more,
+                  ),
                 ),
+            ],
+          );
+          final editor = _EntryCard(
+            textController: _textController,
+            tagsController: _tagsController,
+            useAi: _useAi,
+            onUseAiChanged: (value) => setState(() => _useAi = value),
+            aiEnabled: aiDisabledReason == null,
+            aiDisabledReason: aiDisabledReason,
+            presets: presets,
+            selectedIntensity: _resolveIntensity(presets, defaultIntensity),
+            onIntensityChanged: (code) => setState(() => _intensityCode = code),
+            onSubmit: _submit,
+            onOcr: _ocrBusy ? null : _ocrImage,
+            ocrBusy: _ocrBusy,
+            mobile: mobile,
+            side: side,
+            showOptions: _showOptions,
+            stackActions: width <= 340,
+          );
+          final filters = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              CommandSearchField(
+                controller: _searchController,
+                hintText: '搜索标题或原文',
+                onChanged: notifier.setKeyword,
               ),
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                  child: _EntryCard(
-                    textController: _textController,
-                    tagsController: _tagsController,
-                    useAi: _useAi,
-                    onUseAiChanged: (value) => setState(() => _useAi = value),
-                    aiEnabled: aiDisabledReason == null,
-                    aiDisabledReason: aiDisabledReason,
-                    presets: presets,
-                    selectedIntensity: _resolveIntensity(
-                      presets,
-                      defaultIntensity,
+              if (allTags.isNotEmpty)
+                FilterChipRow(
+                  children: [
+                    ChoiceChip(
+                      label: const Text('全部'),
+                      selected: view.filter.tag == null,
+                      onSelected: (_) => notifier.setTagFilter(null),
                     ),
-                    onIntensityChanged: (code) =>
-                        setState(() => _intensityCode = code),
-                    onSubmit: _submit,
-                    onOcr: _ocrBusy ? null : _ocrImage,
-                    ocrBusy: _ocrBusy,
-                  ),
+                    for (final tag in allTags)
+                      ChoiceChip(
+                        label: Text(tag),
+                        selected: view.filter.tag == tag,
+                        onSelected: (selected) =>
+                            notifier.setTagFilter(selected ? tag : null),
+                      ),
+                  ],
                 ),
-              ),
-              const SliverToBoxAdapter(child: SizedBox(height: 16)),
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: _FilterBar(
-                    searchController: _searchController,
-                    onKeywordChanged: ref
-                        .read(fragmentsControllerProvider.notifier)
-                        .setKeyword,
-                    selectedTag: view.filter.tag,
-                    allTags: allTags,
-                    onTagSelected: (tag) => ref
-                        .read(fragmentsControllerProvider.notifier)
-                        .setTagFilter(tag),
+            ],
+          );
+          final list = CustomScrollView(
+            primary: false,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            slivers: [
+              if (!side) ...[
+                SliverToBoxAdapter(child: header),
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppTheme.sectionGap,
                   ),
+                  sliver: SliverToBoxAdapter(child: editor),
                 ),
+              ],
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(
+                  AppTheme.sectionGap,
+                  side ? 0 : AppTheme.controlGap,
+                  AppTheme.sectionGap,
+                  AppTheme.controlGap,
+                ),
+                sliver: SliverToBoxAdapter(child: filters),
               ),
-              const SliverToBoxAdapter(child: SizedBox(height: 12)),
-              if (!view.dbReady || view.fragments.isEmpty || visible.isEmpty)
+              if (!view.dbReady || visible.isEmpty)
                 SliverFillRemaining(
                   hasScrollBody: false,
                   child: !view.dbReady
@@ -226,39 +275,87 @@ class _FragmentsPageState extends ConsumerState<FragmentsPage> {
                       ? const EmptyState(
                           icon: Icons.lightbulb_outline,
                           title: '还没有灵感记录',
-                          hint: '在上方随手记下第一条灵感；勾选「AI 优化后保存」可自动纠错、提炼并打标签。',
+                          hint: '随手记下第一条灵感。勾选「AI 优化后保存」可自动纠错、提炼并打标签。',
                         )
-                      : visible.isEmpty
-                      ? const EmptyState(
+                      : EmptyState(
                           icon: Icons.search_off,
                           title: '没有符合筛选条件的灵感',
                           hint: '试试清除标签筛选或更换关键词。',
-                        )
-                      : const SizedBox.shrink(),
+                          actionLabel: '清除筛选',
+                          onAction: () {
+                            _searchController.clear();
+                            notifier.setKeyword('');
+                            notifier.setTagFilter(null);
+                          },
+                        ),
                 )
               else
                 SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                  padding: AppTheme.listPadding.copyWith(
+                    bottom:
+                        AppTheme.gutter +
+                        MediaQuery.viewInsetsOf(context).bottom,
+                  ),
                   sliver: SliverList.separated(
                     itemCount: visible.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    separatorBuilder: (_, _) =>
+                        const SizedBox(height: AppTheme.controlGap),
                     itemBuilder: (context, index) {
                       final fragment = visible[index];
                       return _FragmentCard(
                         fragment: fragment,
                         optimizing: view.isOptimizing(fragment.id),
                         dateFormat: dateFormat,
+                        compact: mobile,
                         onOpen: () => _openDetail(fragment.id),
-                        onTagTap: (tag) => ref
-                            .read(fragmentsControllerProvider.notifier)
-                            .setTagFilter(tag),
+                        onTagTap: notifier.setTagFilter,
                       );
                     },
                   ),
                 ),
             ],
-          ),
-        ),
+          );
+          if (!side) return list;
+          return Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: AppBreakpoints.maxContent,
+              ),
+              child: Column(
+                children: [
+                  header,
+                  Expanded(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(left: AppTheme.gutter),
+                          child: SizedBox(
+                            width:
+                                AppBreakpoints.shellWidth(context, width) >=
+                                    AppBreakpoints.workspaceMin
+                                ? 352
+                                : 320,
+                            child: SingleChildScrollView(
+                              primary: false,
+                              padding: EdgeInsets.only(
+                                bottom:
+                                    AppTheme.gutter +
+                                    MediaQuery.viewInsetsOf(context).bottom,
+                              ),
+                              child: editor,
+                            ),
+                          ),
+                        ),
+                        Expanded(child: list),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -299,6 +396,10 @@ class _EntryCard extends StatelessWidget {
     required this.onIntensityChanged,
     required this.onSubmit,
     required this.onOcr,
+    required this.mobile,
+    required this.side,
+    required this.showOptions,
+    required this.stackActions,
     this.ocrBusy = false,
   });
 
@@ -316,18 +417,104 @@ class _EntryCard extends StatelessWidget {
   /// 图片 OCR（识别后把文字追加进输入框）；null = 进行中禁用。
   final VoidCallback? onOcr;
   final bool ocrBusy;
+  final bool mobile;
+  final bool side;
+  final bool showOptions;
+  final bool stackActions;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final actions = <Widget>[
+      OutlinedButton.icon(
+        onPressed: onOcr,
+        icon: ocrBusy
+            ? const SizedBox.square(
+                dimension: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Icon(Icons.image_search, size: 18),
+        label: Text(ocrBusy ? '识别中…' : '图片 OCR'),
+      ),
+      FilledButton.icon(
+        onPressed: onSubmit,
+        icon: const Icon(Icons.save_outlined, size: 18),
+        label: const Text('保存灵感'),
+      ),
+    ];
+    final options = Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: AppTheme.controlGap,
+      runSpacing: AppTheme.controlGap,
+      children: [
+        Tooltip(
+          message: aiDisabledReason ?? '',
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Checkbox(
+                value: useAi,
+                onChanged: aiEnabled
+                    ? (value) => onUseAiChanged(value ?? false)
+                    : null,
+              ),
+              const Text('AI 优化后保存'),
+            ],
+          ),
+        ),
+        SizedBox(
+          width: 144,
+          child: Row(
+            children: [
+              const Text('强度'),
+              const SizedBox(width: AppTheme.controlGap),
+              Expanded(
+                child: DropdownButton<String>(
+                  isExpanded: true,
+                  value: presets.any((p) => p.code == selectedIntensity)
+                      ? selectedIntensity
+                      : null,
+                  hint: const Text('选择强度'),
+                  items: [
+                    for (final preset in presets)
+                      DropdownMenuItem(
+                        value: preset.code,
+                        child: Text(
+                          preset.name,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (code) {
+                    if (code != null) onIntensityChanged(code);
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(
+          width: side || mobile ? double.infinity : 240,
+          child: TextField(
+            controller: tagsController,
+            decoration: const InputDecoration(hintText: '标签（逗号/空格分隔，可空）'),
+          ),
+        ),
+      ],
+    );
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: mobile
+            ? const EdgeInsets.symmetric(
+                horizontal: AppTheme.panelGap,
+                vertical: AppTheme.smallGap,
+              )
+            : AppTheme.pagePadding,
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('记录灵感', style: theme.textTheme.titleMedium),
-            const SizedBox(height: 8),
+            if (!mobile) Text('记录灵感', style: theme.textTheme.titleMedium),
+            const SizedBox(height: AppTheme.controlGap),
             CallbackShortcuts(
               bindings: {
                 // Enter 换行保持默认行为，Ctrl+Enter 提交（docs/02 B1）。
@@ -340,163 +527,52 @@ class _EntryCard extends StatelessWidget {
               },
               child: TextField(
                 controller: textController,
-                minLines: 3,
-                maxLines: 6,
+                minLines: mobile
+                    ? 2
+                    : side
+                    ? 8
+                    : 3,
+                maxLines: side ? 16 : 6,
                 keyboardType: TextInputType.multiline,
-                decoration: const InputDecoration(
+                style: theme.textTheme.bodyMedium,
+                decoration: InputDecoration(
+                  labelText: mobile ? '记录灵感' : null,
+                  floatingLabelBehavior: FloatingLabelBehavior.always,
                   hintText: '随手记下灵感，Enter 换行，Ctrl+Enter 提交',
-                  border: OutlineInputBorder(),
+                  hintMaxLines: 2,
+                  contentPadding: mobile
+                      ? const EdgeInsets.symmetric(
+                          horizontal: AppTheme.panelGap,
+                          vertical: AppTheme.controlGap,
+                        )
+                      : null,
+                  border: const OutlineInputBorder(),
                   isDense: true,
                 ),
               ),
             ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 16,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Tooltip(
-                  message: aiDisabledReason ?? '',
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Checkbox(
-                        value: useAi,
-                        onChanged: aiEnabled
-                            ? (value) => onUseAiChanged(value ?? false)
-                            : null,
-                      ),
-                      const Text('AI 优化后保存'),
-                    ],
-                  ),
-                ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text('强度', style: theme.textTheme.bodyMedium),
-                    const SizedBox(width: 8),
-                    DropdownButton<String>(
-                      value: presets.any((p) => p.code == selectedIntensity)
-                          ? selectedIntensity
-                          : null,
-                      hint: const Text('选择强度'),
-                      items: [
-                        for (final preset in presets)
-                          DropdownMenuItem(
-                            value: preset.code,
-                            child: Text(preset.name),
-                          ),
-                      ],
-                      onChanged: (code) {
-                        if (code != null) onIntensityChanged(code);
-                      },
-                    ),
-                  ],
-                ),
-                SizedBox(
-                  width: 220,
-                  child: TextField(
-                    controller: tagsController,
-                    decoration: const InputDecoration(
-                      hintText: '标签（逗号/空格分隔，可空）',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                  ),
-                ),
-                OutlinedButton.icon(
-                  onPressed: onOcr,
-                  icon: ocrBusy
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.image_search),
-                  label: Text(ocrBusy ? '识别中…' : '图片 OCR'),
-                ),
-                FilledButton.icon(
-                  onPressed: onSubmit,
-                  icon: const Icon(Icons.save_outlined),
-                  label: const Text('保存灵感'),
-                ),
-              ],
-            ),
+            if (!mobile || showOptions) ...[
+              const SizedBox(height: AppTheme.controlGap),
+              options,
+              const SizedBox(height: AppTheme.controlGap),
+            ],
+            if (mobile && !showOptions)
+              const SizedBox(height: AppTheme.smallGap),
+            if (stackActions)
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: actions,
+              )
+            else
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: AppTheme.controlGap,
+                runSpacing: AppTheme.smallGap,
+                children: actions,
+              ),
           ],
         ),
       ),
-    );
-  }
-}
-
-/// 标签筛选 + 关键词搜索（docs/02 B2）。
-class _FilterBar extends StatelessWidget {
-  const _FilterBar({
-    required this.searchController,
-    required this.onKeywordChanged,
-    required this.selectedTag,
-    required this.allTags,
-    required this.onTagSelected,
-  });
-
-  final TextEditingController searchController;
-  final ValueChanged<String> onKeywordChanged;
-  final String? selectedTag;
-  final List<String> allTags;
-  final ValueChanged<String?> onTagSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: searchController,
-                onChanged: onKeywordChanged,
-                decoration: const InputDecoration(
-                  hintText: '搜索标题或原文',
-                  prefixIcon: Icon(Icons.search),
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                ),
-              ),
-            ),
-            if (selectedTag != null) ...[
-              const SizedBox(width: 8),
-              Chip(
-                label: Text(selectedTag!),
-                onDeleted: () => onTagSelected(null),
-              ),
-            ],
-          ],
-        ),
-        if (allTags.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 4,
-              children: [
-                ChoiceChip(
-                  label: const Text('全部'),
-                  selected: selectedTag == null,
-                  onSelected: (_) => onTagSelected(null),
-                ),
-                for (final tag in allTags)
-                  ChoiceChip(
-                    label: Text(tag),
-                    selected: selectedTag == tag,
-                    onSelected: (selected) =>
-                        onTagSelected(selected ? tag : null),
-                  ),
-              ],
-            ),
-          ),
-      ],
     );
   }
 }
@@ -507,6 +583,7 @@ class _FragmentCard extends StatelessWidget {
     required this.fragment,
     required this.optimizing,
     required this.dateFormat,
+    required this.compact,
     required this.onOpen,
     required this.onTagTap,
   });
@@ -514,6 +591,7 @@ class _FragmentCard extends StatelessWidget {
   final Fragment fragment;
   final bool optimizing;
   final DateFormat dateFormat;
+  final bool compact;
   final VoidCallback onOpen;
   final ValueChanged<String> onTagTap;
 
@@ -522,10 +600,15 @@ class _FragmentCard extends StatelessWidget {
     final theme = Theme.of(context);
     return Card(
       child: InkWell(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: AppTheme.cardCorners,
         onTap: onOpen,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          padding: compact
+              ? const EdgeInsets.symmetric(
+                  horizontal: AppTheme.panelGap,
+                  vertical: AppTheme.smallGap,
+                )
+              : AppTheme.toolbarPadding,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -539,7 +622,7 @@ class _FragmentCard extends StatelessWidget {
                       style: theme.textTheme.titleSmall,
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: AppTheme.controlGap),
                   fragmentStatusBadge(
                     context,
                     fragment,
@@ -547,31 +630,40 @@ class _FragmentCard extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 6),
+              if (!compact) const SizedBox(height: AppTheme.smallGap),
               Text(
                 fragment.rawText,
-                maxLines: 2,
+                maxLines: compact ? 1 : 2,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
-              const SizedBox(height: 8),
+              if (!compact) const SizedBox(height: AppTheme.controlGap),
               Row(
                 children: [
                   Text(
                     dateFormat.format(fragment.createdAt),
                     style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.outline,
+                      color: AppTheme.tertiaryTextColor(context),
                     ),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: AppTheme.panelGap),
                   Expanded(
-                    child: TagChipList(
-                      tags: decodeTags(fragment.tags),
-                      maxVisible: 4,
-                      onTagTap: onTagTap,
-                    ),
+                    child: compact
+                        ? Text(
+                            decodeTags(fragment.tags).join('  '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: theme.colorScheme.primary,
+                            ),
+                          )
+                        : TagChipList(
+                            tags: decodeTags(fragment.tags),
+                            maxVisible: 4,
+                            onTagTap: onTagTap,
+                          ),
                   ),
                 ],
               ),

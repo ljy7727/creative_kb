@@ -5,9 +5,19 @@ library;
 
 /// 生成 secure storage 的 key 引用名，形如 key_deepseek_main（docs/00 D2）。
 /// providerName 归一为 [a-z0-9_] 片段；全为非 ASCII（如中文）时回落 main。
-String buildKeyRef({required String presetCode, required String providerName}) {
+/// [taken] 为其他厂商已占用的引用名，撞名时追加序号，避免互相覆盖 Key。
+String buildKeyRef({
+  required String presetCode,
+  required String providerName,
+  Iterable<String> taken = const [],
+}) {
   final slug = _slug(providerName);
-  return 'key_${presetCode}_${slug.isEmpty ? 'main' : slug}';
+  final base = 'key_${presetCode}_${slug.isEmpty ? 'main' : slug}';
+  var ref = base;
+  for (var i = 2; taken.contains(ref); i++) {
+    ref = '${base}_$i';
+  }
+  return ref;
 }
 
 String _slug(String input) {

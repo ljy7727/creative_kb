@@ -50,25 +50,11 @@ String annotateVariables(String body, Iterable<String> names) {
   return buffer.toString();
 }
 
+/// 一次扫描完成替换，长名优先：「主角名」不会再被「主角」拆开。
 void _annotatePlain(StringBuffer out, String chunk, List<String> names) {
-  var text = chunk;
-  for (final name in names) {
-    if (name.isEmpty || text.isEmpty) continue;
-    final builder = StringBuffer();
-    var from = 0;
-    while (true) {
-      final index = text.indexOf(name, from);
-      if (index < 0) {
-        builder.write(text.substring(from));
-        break;
-      }
-      builder.write(text.substring(from, index));
-      builder.write('{{$name}}');
-      from = index + name.length;
-    }
-    text = builder.toString();
-  }
-  out.write(text);
+  final sorted = [...names]..sort((a, b) => b.length.compareTo(a.length));
+  final pattern = RegExp(sorted.map(RegExp.escape).join('|'));
+  out.write(chunk.replaceAllMapped(pattern, (m) => '{{${m.group(0)}}}'));
 }
 
 /// 合并 DB 变量表与正文实际标注：正文为准补缺（详情页变量面板的数据来源）。

@@ -93,18 +93,28 @@ class _PromptOptimizePageState extends ConsumerState<PromptOptimizePage> {
     }
   }
 
+  /// 防止双击「保存」重复写入。
+  bool _saving = false;
+
   Future<void> _save(OptimizeResult result) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final navigator = Navigator.of(context);
-    final repository = ref.read(promptRepositoryProvider);
-    final note = '${_direction.label}：${result.note ?? '已按方向优化'}';
-    await repository.saveNewVersion(
-      promptId: widget.promptId,
-      body: result.body,
-      note: note,
-    );
-    navigator.pop();
-    messenger.showSnackBar(const SnackBar(content: Text('已保存为新版本，可在详情页回滚')));
+    if (_saving) return;
+    _saving = true;
+    try {
+      final messenger = ScaffoldMessenger.of(context);
+      final navigator = Navigator.of(context);
+      final repository = ref.read(promptRepositoryProvider);
+      final note = '${_direction.label}：${result.note ?? '已按方向优化'}';
+      await repository.saveNewVersion(
+        promptId: widget.promptId,
+        body: result.body,
+        note: note,
+      );
+      if (!mounted) return;
+      navigator.pop();
+      messenger.showSnackBar(const SnackBar(content: Text('已保存为新版本，可在详情页回滚')));
+    } finally {
+      _saving = false;
+    }
   }
 
   @override

@@ -1,7 +1,8 @@
 // 密码本服务：字段与备注经 SecretBox（AES-GCM）加密后入库，读取时解密。
+import 'package:drift/drift.dart' show Value;
+
 import '../../../core/crypto/secret_box.dart';
 import '../../../core/db/database.dart';
-import 'package:drift/drift.dart' show Value;
 import '../models/password_models.dart';
 
 /// 解密后的条目视图。

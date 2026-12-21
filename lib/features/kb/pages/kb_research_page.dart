@@ -5,8 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/db/app_setting_keys.dart';
 import '../../../core/db/database.dart';
+import '../providers/kb_providers.dart';
 import '../services/kb_ingest_task.dart';
-import '../services/kb_providers.dart';
 import '../services/kb_research_service.dart';
 import 'kb_ingest_wizard_page.dart';
 
@@ -35,6 +35,8 @@ class _KbResearchPageState extends ConsumerState<KbResearchPage> {
 
   @override
   void dispose() {
+    // 离开页面即停止后台搜集，避免继续消耗额度。
+    _cancelRequested = true;
     _topicController.dispose();
     super.dispose();
   }
@@ -50,6 +52,11 @@ class _KbResearchPageState extends ConsumerState<KbResearchPage> {
       if (mounted) setState(() => _intensityCode ??= 'standard');
     }
   }
+
+  String? _shownIntensity(List<IntensityPreset> presets) =>
+      presets.any((preset) => preset.code == _intensityCode)
+      ? _intensityCode
+      : null;
 
   IntensityParams _currentPreset(List<IntensityPreset> presets) {
     for (final preset in presets) {
@@ -169,7 +176,9 @@ class _KbResearchPageState extends ConsumerState<KbResearchPage> {
             children: [
               Expanded(
                 child: DropdownButtonFormField<String>(
-                  initialValue: _intensityCode,
+                  // 预设异步到达：只回显列表里存在的值，并在值变化时重建。
+                  key: ValueKey(_shownIntensity(presets)),
+                  initialValue: _shownIntensity(presets),
                   decoration: const InputDecoration(
                     labelText: '思考强度',
                     border: OutlineInputBorder(),
@@ -208,7 +217,8 @@ class _KbResearchPageState extends ConsumerState<KbResearchPage> {
               Expanded(
                 child: _running
                     ? OutlinedButton.icon(
-                        onPressed: () => setState(() => _cancelRequested = true),
+                        onPressed: () =>
+                            setState(() => _cancelRequested = true),
                         icon: const Icon(Icons.stop_circle_outlined),
                         label: const Text('取消'),
                       )
@@ -256,10 +266,7 @@ class _KbResearchPageState extends ConsumerState<KbResearchPage> {
           ],
           if (hasStructured) ...[
             const SizedBox(height: 16),
-            _ResultCard(
-              outcome: _outcome!,
-              onPreview: _openIngestPreview,
-            ),
+            _ResultCard(outcome: _outcome!, onPreview: _openIngestPreview),
           ],
         ],
       ),
@@ -349,7 +356,10 @@ class _ResultCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('整理完成：${result.entries.length} 个条目', style: theme.textTheme.titleMedium),
+            Text(
+              '整理完成：${result.entries.length} 个条目',
+              style: theme.textTheme.titleMedium,
+            ),
             const SizedBox(height: 4),
             Text(
               '资料 ${outcome.items.length} 条 · 抓取正文 ${outcome.fetchedPages} 页 · '

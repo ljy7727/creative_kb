@@ -47,7 +47,8 @@ Future<void> main() async {
       schemasDir: schemasDir,
     );
   } catch (_) {
-    // 数据目录不可用（异常环境）：照常启动，导入待下次。
+    // 数据目录不可用或换入失败：照常启动；库已换入则仍按已导入处理。
+    importApplied = dbFile != null && BackupService.isImportUnfinished(dbFile);
   }
 
   // 初始化数据库并执行首启种子（schemas 落盘、intensity 预设、默认设置）。
@@ -64,14 +65,19 @@ Future<void> main() async {
     db = AppDatabase.open();
     await AppSeeder(db).run();
   }
-  // 备份中携带的密码本主密钥：仅在新库成功打开后生效，否则丢弃。
-  try {
-    await SecretBoxService.applyPendingKey(
-      const SecureKeyStore(),
-      importApplied: importApplied,
-    );
-  } catch (_) {
-    // 安全存储不可用：密码本读取处会提示。
+  // 备份中携带的密码本主密钥：新库成功打开后生效，已回滚则丢弃；
+  // 库仍在等待换入时原样保留，留给下次启动。
+  if (dbFile != null && !BackupService.hasStagedImport(dbFile)) {
+    try {
+      await SecretBoxService.applyPendingKey(
+        const SecureKeyStore(),
+        importApplied:
+            importApplied || BackupService.isImportUnfinished(dbFile),
+      );
+      await BackupService.finishImport(dbFile);
+    } catch (_) {
+      // 安全存储暂不可用：标记仍在，下次启动重试。
+    }
   }
   // 内置书籍（公众号导读 + 图解）——同 builtinKey 已存在时跳过。
   await DefaultBookSeeder.run(db);

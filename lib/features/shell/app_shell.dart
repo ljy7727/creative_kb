@@ -3,18 +3,20 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/update/update_dialog.dart';
-import '../../features/books/pages/books_page.dart';
-import '../../features/fragments/pages/fragments_page.dart';
-import '../../features/kb/pages/kb_page.dart';
-import '../../features/memos/pages/memos_page.dart';
-import '../../features/passwords/pages/passwords_page.dart';
-import '../../features/prompts/pages/prompts_page.dart';
-import '../../features/search/pages/global_search_dialog.dart';
-import '../../features/settings/pages/settings_page.dart';
-import '../../features/settings/providers/settings_providers.dart';
-import '../../features/usage/pages/usage_page.dart';
+import '../../shared/breakpoints.dart';
+import '../../shared/theme.dart';
+import '../books/pages/books_page.dart';
+import '../fragments/pages/fragments_page.dart';
+import '../kb/pages/kb_page.dart';
+import '../memos/pages/memos_page.dart';
+import '../passwords/pages/passwords_page.dart';
+import '../prompts/pages/prompts_page.dart';
+import '../search/pages/global_search_dialog.dart';
+import '../settings/pages/settings_page.dart';
+import '../settings/providers/settings_providers.dart';
+import '../usage/pages/usage_page.dart';
 
-/// 一级入口定义（docs/01 第四节：灵感/提示词/资料库/用量/设置）。
+/// 一级入口定义（docs/01 第四节）。
 class ShellTab {
   const ShellTab({
     required this.title,
@@ -80,9 +82,7 @@ const _tabs = <ShellTab>[
   ),
 ];
 
-/// 响应式导航壳（docs/01 第四节）：
-/// 宽度 ≥900 → NavigationRail 带标签；700–899 → Rail 折叠纯图标；
-/// <700 → 底部 NavigationBar。页面用 IndexedStack 保状态。
+/// 响应式导航壳（docs/01 第四节）。页面用 IndexedStack 保状态，未访问页保持懒创建。
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key});
 
@@ -93,6 +93,7 @@ class AppShell extends ConsumerStatefulWidget {
 class _AppShellState extends ConsumerState<AppShell> {
   int _index = 0;
   final Set<int> _visited = {0};
+  final _shellFocus = FocusNode();
   bool _startupUpdateShown = false;
 
   @override
@@ -116,10 +117,19 @@ class _AppShellState extends ConsumerState<AppShell> {
     }
   }
 
-  void _select(int index) => setState(() {
-    _index = index;
-    _visited.add(index);
-  });
+  @override
+  void dispose() {
+    _shellFocus.dispose();
+    super.dispose();
+  }
+
+  void _select(int index) {
+    _shellFocus.requestFocus();
+    setState(() {
+      _index = index;
+      _visited.add(index);
+    });
+  }
 
   bool _searchOpen = false;
 
@@ -146,7 +156,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       showDragHandle: true,
       builder: (sheetContext) => SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          padding: AppTheme.popupPadding,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -200,137 +210,143 @@ class _AppShellState extends ConsumerState<AppShell> {
             _openSearch,
       },
       child: Focus(
+        focusNode: _shellFocus,
         autofocus: true,
         child: LayoutBuilder(
           builder: (context, constraints) {
             final width = constraints.maxWidth;
+            final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
             final pages = <Widget>[
               for (var i = 0; i < _tabs.length; i++)
                 _visited.contains(i) ? _tabs[i].page : const SizedBox.shrink(),
             ];
 
-            if (width < 700) {
-              return Scaffold(
-                body: SafeArea(
-                  bottom: false,
-                  child: IndexedStack(index: _index, children: pages),
-                ),
-                bottomNavigationBar: _BottomNavBar(
-                  key: const ValueKey('bottom-nav'),
-                  tabs: _tabs,
-                  selectedIndex: _index,
-                  onSelected: _select,
-                  onMore: _showMore,
-                ),
-              );
-            }
-
+            final mobile = width < AppBreakpoints.railMin;
+            final extended = width >= AppBreakpoints.workspaceMin;
+            final labeled = width >= AppBreakpoints.labeledMin;
+            final railWidth = extended
+                ? 232.0
+                : labeled
+                ? 80.0
+                : 64.0;
+            final theme = Theme.of(context);
+            final scheme = theme.colorScheme;
+            // 最小窗口 900×600 时八个入口须完整可见：矮窗口省掉图标与底部说明。
+            final short = constraints.maxHeight < 680;
             return Scaffold(
+              resizeToAvoidBottomInset: false,
               body: SafeArea(
                 bottom: false,
                 child: Row(
                   children: [
-                    Container(
-                      width: width >= 1100 ? 208 : null,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            Theme.of(context).colorScheme.primaryContainer
-                                .withValues(alpha: 0.35),
-                            Theme.of(context).colorScheme.surface,
-                          ],
-                        ),
-                      ),
-                      child: Column(
-                        children: [
-                          if (width >= 1100)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(
-                                20,
-                                28,
-                                16,
-                                24,
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.auto_stories,
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .primary,
+                    if (!mobile) ...[
+                      SizedBox(
+                        width: railWidth,
+                        child: ColoredBox(
+                          color: scheme.surfaceContainer,
+                          child: Column(
+                            children: [
+                              if (!short)
+                                Padding(
+                                  padding: EdgeInsets.all(
+                                    extended
+                                        ? AppTheme.gutter
+                                        : AppTheme.panelGap,
                                   ),
-                                  const SizedBox(width: 10),
-                                  Text(
-                                    '创作知识库',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .titleMedium,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          _SidebarSearchButton(
-                            extended: width >= 1100,
-                            onTap: _openSearch,
-                          ),
-                          Expanded(
-                            child: SingleChildScrollView(
-                              child: IntrinsicHeight(
-                                child: NavigationRail(
-                                  backgroundColor: Colors.transparent,
-                                  extended: width >= 1100,
-                                  selectedIndex: _index,
-                                  onDestinationSelected: _select,
-                                  // ≥900 图标+标签；700–899 折叠为纯图标。
-                                  labelType: width >= 1100
-                                      ? NavigationRailLabelType.none
-                                      : width >= 900
-                                      ? NavigationRailLabelType.all
-                                      : NavigationRailLabelType.none,
-                                  minWidth: 72,
-                                  leading: width >= 1100
-                                      ? null
-                                      : const Padding(
-                                          padding: EdgeInsets.symmetric(
-                                            vertical: 12,
-                                          ),
-                                          child: Icon(
-                                            Icons.auto_stories,
-                                            size: 28,
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(
+                                        Icons.auto_stories,
+                                        color: scheme.primary,
+                                      ),
+                                      if (extended) ...[
+                                        const SizedBox(
+                                          width: AppTheme.panelGap,
+                                        ),
+                                        Expanded(
+                                          child: Text(
+                                            '创作知识库',
+                                            style: theme.textTheme.titleMedium,
                                           ),
                                         ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              _SidebarSearchButton(
+                                extended: extended,
+                                onTap: _openSearch,
+                              ),
+                              Expanded(
+                                child: NavigationRail(
+                                  key: ValueKey(railWidth),
+                                  backgroundColor: scheme.surfaceContainer,
+                                  scrollable: true,
+                                  extended: extended,
+                                  selectedIndex: _index,
+                                  onDestinationSelected: _select,
+                                  labelType: !extended && labeled
+                                      ? NavigationRailLabelType.all
+                                      : NavigationRailLabelType.none,
+                                  minWidth: extended ? 80 : railWidth,
+                                  minExtendedWidth: railWidth,
                                   destinations: [
                                     for (final tab in _tabs)
                                       NavigationRailDestination(
-                                        icon: Icon(tab.icon),
-                                        selectedIcon: Icon(tab.selectedIcon),
+                                        icon: labeled
+                                            ? Icon(tab.icon)
+                                            : Tooltip(
+                                                message: tab.title,
+                                                child: Icon(tab.icon),
+                                              ),
+                                        selectedIcon: labeled
+                                            ? Icon(tab.selectedIcon)
+                                            : Tooltip(
+                                                message: tab.title,
+                                                child: Icon(tab.selectedIcon),
+                                              ),
                                         label: Text(tab.title),
                                       ),
                                   ],
                                 ),
                               ),
-                            ),
+                              if (extended && !short)
+                                Padding(
+                                  padding: const EdgeInsets.all(AppTheme.inset),
+                                  child: Text(
+                                    '本地优先 · 自由创作\nCtrl+K 搜索 · Ctrl+1–8 切换',
+                                    style: theme.textTheme.bodySmall,
+                                  ),
+                                ),
+                            ],
                           ),
-                          if (width >= 1100)
-                            Padding(
-                              padding: const EdgeInsets.all(20),
-                              child: Text(
-                                '本地优先 · 自由创作\nCtrl+K 搜索 · Ctrl+1–8 切换',
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
-                            ),
-                        ],
+                        ),
                       ),
-                    ),
-                    const VerticalDivider(width: 1, thickness: 1),
+                      const VerticalDivider(width: 1),
+                    ],
                     Expanded(
-                      child: IndexedStack(index: _index, children: pages),
+                      child: AppBreakpoints(
+                        width: width,
+                        child: IndexedStack(
+                          index: _index,
+                          sizing: StackFit.expand,
+                          children: pages,
+                        ),
+                      ),
                     ),
                   ],
                 ),
               ),
+              bottomNavigationBar: mobile && !keyboardOpen
+                  ? _BottomNavBar(
+                      key: const ValueKey('bottom-nav'),
+                      tabs: _tabs,
+                      selectedIndex: _index,
+                      onSelected: _select,
+                      onMore: _showMore,
+                    )
+                  : null,
             );
           },
         ),
@@ -339,8 +355,6 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 }
 
-/// 窄屏底部导航（v0.7）：固定宽度入口 + 单行标签，整体可横向滑动，
-/// 不再出现三字标签换行导致的图标错位。
 class _BottomNavBar extends StatelessWidget {
   const _BottomNavBar({
     super.key,
@@ -366,7 +380,7 @@ class _BottomNavBar extends StatelessWidget {
       child: SafeArea(
         top: false,
         child: SizedBox(
-          height: 62,
+          height: 64,
           child: Row(
             children: [
               for (var i = 0; i < 3; i++)
@@ -415,7 +429,7 @@ class _BottomNavItem extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: AppTheme.cardCorners,
       child: SizedBox(
         width: 76,
         child: Column(
@@ -424,12 +438,10 @@ class _BottomNavItem extends StatelessWidget {
             AnimatedContainer(
               duration: const Duration(milliseconds: 160),
               curve: Curves.easeOut,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
+              padding: AppTheme.navigationIndicatorPadding,
               decoration: BoxDecoration(
-                color: selected
-                    ? scheme.secondaryContainer
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(999),
+                color: selected ? scheme.secondaryContainer : null,
+                borderRadius: AppTheme.pillCorners,
               ),
               child: Icon(
                 selected ? tab.selectedIcon : tab.icon,
@@ -439,7 +451,7 @@ class _BottomNavItem extends StatelessWidget {
                     : scheme.onSurfaceVariant,
               ),
             ),
-            const SizedBox(height: 2),
+            const SizedBox(height: AppTheme.tinyGap),
             Text(
               tab.title,
               maxLines: 1,
@@ -472,7 +484,7 @@ class _SidebarSearchButton extends StatelessWidget {
     final scheme = theme.colorScheme;
     if (!extended) {
       return Padding(
-        padding: const EdgeInsets.only(top: 4),
+        padding: const EdgeInsets.only(top: AppTheme.smallGap),
         child: IconButton(
           key: const ValueKey('sidebar-global-search'),
           tooltip: '全局搜索 (Ctrl+K)',
@@ -482,23 +494,31 @@ class _SidebarSearchButton extends StatelessWidget {
       );
     }
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      padding: const EdgeInsets.fromLTRB(
+        AppTheme.panelGap,
+        0,
+        AppTheme.panelGap,
+        AppTheme.panelGap,
+      ),
       child: Material(
-        color: scheme.surface.withValues(alpha: 0.8),
+        color: scheme.surface,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: AppTheme.controlCorners,
           side: BorderSide(color: scheme.outlineVariant),
         ),
         child: InkWell(
           key: const ValueKey('sidebar-global-search'),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: AppTheme.controlCorners,
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppTheme.panelGap,
+              vertical: AppTheme.panelGap,
+            ),
             child: Row(
               children: [
                 Icon(Icons.search, size: 18, color: scheme.onSurfaceVariant),
-                const SizedBox(width: 8),
+                const SizedBox(width: AppTheme.controlGap),
                 Expanded(
                   child: Text(
                     '搜索',
@@ -508,12 +528,9 @@ class _SidebarSearchButton extends StatelessWidget {
                   ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 1,
-                  ),
+                  padding: AppTheme.shortcutPadding,
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
                     border: Border.all(color: scheme.outlineVariant),
                   ),
                   child: Text('Ctrl K', style: theme.textTheme.labelSmall),

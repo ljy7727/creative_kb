@@ -19,12 +19,6 @@ class KbCategoriesDao extends DatabaseAccessor<AppDatabase>
     kbCategories,
   )..where((t) => t.path.equals(path))).getSingleOrNull();
 
-  Future<List<KbCategory>> childrenOf(int parentId) =>
-      (select(kbCategories)
-            ..where((t) => t.parentId.equals(parentId))
-            ..orderBy([(t) => OrderingTerm.asc(t.path)]))
-          .get();
-
   /// 确保分类路径存在，逐级创建（缺失的父级一并补齐）；返回最末级 id。
   Future<int> ensurePath(String path) async {
     final segments = path.split('/');

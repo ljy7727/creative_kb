@@ -60,6 +60,15 @@ class FragmentsDao extends DatabaseAccessor<AppDatabase>
         ),
       );
 
+  /// 可能由 [originId] 拆分出的派生行；LIKE 只作粗筛，调用方须再核对 aiMeta。
+  Future<List<Fragment>> derivedCandidates(int originId) =>
+      (select(fragments)..where(
+            (t) =>
+                t.source.equalsValue(FragmentSource.ai) &
+                t.aiMeta.like('%"originId":$originId%'),
+          ))
+          .get();
+
   Future<int> remove(int id) =>
       (delete(fragments)..where((t) => t.id.equals(id))).go();
 }

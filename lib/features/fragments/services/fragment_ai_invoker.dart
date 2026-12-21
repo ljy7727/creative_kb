@@ -2,6 +2,8 @@
 // FragmentAiInvoker 是本模块与 LLM 层的唯一边界：测试注入脚本化假实现，
 // 生产默认实现 StructuredOutputInvoker 走 StructuredOutput.request（围栏剥离、
 // Schema 校验、失败重试 ≤2 均由其内部完成）。
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/db/database.dart';
@@ -77,7 +79,7 @@ const fragmentContractSchema = StructSchema.object(
   required: {'items'},
 );
 
-/// 生产实现：core/llm StructuredOutput（T2）+ SecureKeys 读 Key（docs/00 D2）。
+/// 生产实现：core/llm StructuredOutput+ SecureKeys 读 Key（docs/00 D2）。
 class StructuredOutputInvoker implements FragmentAiInvoker {
   StructuredOutputInvoker({LlmClient? client, SecureKeys? secureKeys})
     : _client = client ?? OpenAiCompatLlmClient(),
@@ -95,38 +97,59 @@ class StructuredOutputInvoker implements FragmentAiInvoker {
       );
     }
 
+    var inputTokens = 0;
+    var outputTokens = 0;
     final structured = StructuredOutput(client: _client);
-    final result = await structured.request<Map<String, dynamic>>(
-      provider: ProviderConfig(
-        name: request.providerName,
-        baseUrl: request.baseUrl,
-        apiKey: apiKey,
-      ),
-      model: request.modelId,
-      messages: [
-        ChatMessage.system(request.systemPrompt),
-        ChatMessage.user(request.userPrompt),
-      ],
-      schema: fragmentContractSchema,
-      decode: (json) => json,
-      intensity: IntensityParams(
-        temperature: request.params.temperature,
-        maxTokens: request.params.maxTokens,
-        extra: request.params.extra,
-      ),
-    );
+    final StructuredResult<Map<String, dynamic>> result;
+    try {
+      result = await structured.request<Map<String, dynamic>>(
+        provider: ProviderConfig(
+          name: request.providerName,
+          baseUrl: request.baseUrl,
+          apiKey: apiKey,
+        ),
+        model: request.modelId,
+        messages: [
+          ChatMessage.system(request.systemPrompt),
+          ChatMessage.user(request.userPrompt),
+        ],
+        schema: fragmentContractSchema,
+        // 业务校验一并放进内层重试，避免与任务层重试相乘（最多 3×3 次）。
+        decode: (json) {
+          parseOptimizeOutput(jsonEncode(json));
+          return json;
+        },
+        onUsage: (usage) {
+          inputTokens += usage.inputTokens;
+          outputTokens += usage.outputTokens;
+        },
+        intensity: IntensityParams(
+          temperature: request.params.temperature,
+          maxTokens: request.params.maxTokens,
+          extra: request.params.extra,
+        ),
+      );
+    } on LlmException catch (error) {
+      throw FragmentOptimizeException(
+        'AI 调用失败：$error',
+        inputTokens: inputTokens,
+        outputTokens: outputTokens,
+      );
+    }
 
     return switch (result) {
-      StructuredSuccess(:final rawText, :final usage) => FragmentAiReply(
-        content: rawText,
-        inputTokens: usage.inputTokens,
-        outputTokens: usage.outputTokens,
+      StructuredSuccess(:final value) => FragmentAiReply(
+        content: jsonEncode(value),
+        inputTokens: inputTokens,
+        outputTokens: outputTokens,
       ),
       StructuredFailure(:final violations) =>
         // StructuredOutput 内部已按 ≤2 次重试仍失败；转业务异常，
         // 不再触发任务层重试（避免双重重试放大调用量）。
         throw FragmentOptimizeException(
           'AI 输出不符合约定格式：${violations.map((v) => '${v.path}：${v.message}').join('；')}',
+          inputTokens: inputTokens,
+          outputTokens: outputTokens,
         ),
     };
   }

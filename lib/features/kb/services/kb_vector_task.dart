@@ -145,7 +145,3 @@ class KbVectorTaskService {
     return text.replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 }
-
-/// 条目向量解码（检索页/测试复用）。
-List<double> decodeEntryVector(EntryEmbedding row) =>
-    VectorCodec.decodeFloat32Le(row.vector, dim: row.dim);

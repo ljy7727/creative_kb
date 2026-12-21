@@ -14,10 +14,6 @@ class ProvidersDao extends DatabaseAccessor<AppDatabase>
   Future<ProviderRow?> byId(int id) =>
       (select(providers)..where((t) => t.id.equals(id))).getSingleOrNull();
 
-  Future<ProviderRow?> byKeyRef(String keyRef) => (select(
-    providers,
-  )..where((t) => t.keyRef.equals(keyRef))).getSingleOrNull();
-
   Future<int> add(ProvidersCompanion entry) => into(providers).insert(entry);
 
   Future<bool> updateRow(ProviderRow row) => update(providers).replace(row);

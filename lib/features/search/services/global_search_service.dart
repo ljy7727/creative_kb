@@ -115,6 +115,12 @@ class GlobalSearchService {
     return result!;
   }
 
+  /// 标题命中的先取：否则会被 LIMIT 按时间或书序截掉。
+  static OrderingTerm _titleFirst(
+    List<String> tokens,
+    Expression<String> title,
+  ) => OrderingTerm.desc(_allTokens(tokens, [title]));
+
   static bool _containsAll(String text, List<String> tokens) {
     final lower = text.toLowerCase();
     return tokens.every((t) => lower.contains(t.toLowerCase()));
@@ -159,7 +165,10 @@ class GlobalSearchService {
     final rows =
         await (_db.select(t)
               ..where((r) => _allTokens(tokens, [r.title, r.rawText]))
-              ..orderBy([(r) => OrderingTerm.desc(r.updatedAt)])
+              ..orderBy([
+                (r) => _titleFirst(tokens, r.title),
+                (r) => OrderingTerm.desc(r.updatedAt),
+              ])
               ..limit(_candidateLimit))
             .get();
     return _rank([
@@ -179,14 +188,11 @@ class GlobalSearchService {
     final t = _db.prompts;
     final rows =
         await (_db.select(t)
-              ..where(
-                (r) => _allTokens(tokens, [
-                  r.title,
-                  r.body,
-                  r.category,
-                ]),
-              )
-              ..orderBy([(r) => OrderingTerm.desc(r.createdAt)])
+              ..where((r) => _allTokens(tokens, [r.title, r.body, r.category]))
+              ..orderBy([
+                (r) => _titleFirst(tokens, r.title),
+                (r) => OrderingTerm.desc(r.createdAt),
+              ])
               ..limit(_candidateLimit))
             .get();
     return _rank([
@@ -216,7 +222,10 @@ class GlobalSearchService {
                   r.categoryPath,
                 ]),
               )
-              ..orderBy([(r) => OrderingTerm.desc(r.updatedAt)])
+              ..orderBy([
+                (r) => _titleFirst(tokens, r.entryName),
+                (r) => OrderingTerm.desc(r.updatedAt),
+              ])
               ..limit(_candidateLimit))
             .get();
     return _rank([
@@ -226,8 +235,7 @@ class GlobalSearchService {
           id: r.id,
           title: r.entryName,
           snippet: snippet(
-            r.summary.trim().isNotEmpty &&
-                    _containsAny(r.summary, tokens)
+            r.summary.trim().isNotEmpty && _containsAny(r.summary, tokens)
                 ? r.summary
                 : (r.contentMd.isEmpty ? r.summary : r.contentMd),
             tokens,
@@ -244,7 +252,10 @@ class GlobalSearchService {
     final rows =
         await (_db.select(t)
               ..where((r) => _allTokens(tokens, [r.title, r.author]))
-              ..orderBy([(r) => OrderingTerm.desc(r.updatedAt)])
+              ..orderBy([
+                (r) => _titleFirst(tokens, r.title),
+                (r) => OrderingTerm.desc(r.updatedAt),
+              ])
               ..limit(_candidateLimit))
             .get();
     return _rank([
@@ -263,11 +274,14 @@ class GlobalSearchService {
   Future<List<GlobalSearchHit>> _chapters(List<String> tokens) async {
     final c = _db.bookChapters;
     final b = _db.books;
-    final query =
-        _db.select(c).join([innerJoin(b, b.id.equalsExp(c.bookId))])
-          ..where(_allTokens(tokens, [c.title, c.content]))
-          ..orderBy([OrderingTerm.asc(c.bookId), OrderingTerm.asc(c.chapterIndex)])
-          ..limit(_candidateLimit);
+    final query = _db.select(c).join([innerJoin(b, b.id.equalsExp(c.bookId))])
+      ..where(_allTokens(tokens, [c.title, c.content]))
+      ..orderBy([
+        _titleFirst(tokens, c.title),
+        OrderingTerm.asc(c.bookId),
+        OrderingTerm.asc(c.chapterIndex),
+      ])
+      ..limit(_candidateLimit);
     final rows = await query.get();
     final hits = <GlobalSearchHit>[];
     for (final row in rows) {
@@ -298,7 +312,10 @@ class GlobalSearchService {
     final rows =
         await (_db.select(t)
               ..where((r) => _allTokens(tokens, [r.title, r.content]))
-              ..orderBy([(r) => OrderingTerm.desc(r.updatedAt)])
+              ..orderBy([
+                (r) => _titleFirst(tokens, r.title),
+                (r) => OrderingTerm.desc(r.updatedAt),
+              ])
               ..limit(_candidateLimit))
             .get();
     return _rank([

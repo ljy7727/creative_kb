@@ -14,9 +14,9 @@ class PasswordEntriesDao extends DatabaseAccessor<AppDatabase>
     passwordEntries,
   )..orderBy([(t) => OrderingTerm.desc(t.updatedAt)])).get();
 
-  Future<PasswordEntryRow?> byId(int id) =>
-      (select(passwordEntries)..where((t) => t.id.equals(id)))
-          .getSingleOrNull();
+  Future<PasswordEntryRow?> byId(int id) => (select(
+    passwordEntries,
+  )..where((t) => t.id.equals(id))).getSingleOrNull();
 
   Future<int> add(PasswordEntriesCompanion entry) =>
       into(passwordEntries).insert(entry);

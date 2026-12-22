@@ -3,10 +3,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/db/app_setting_keys.dart';
-import '../../../core/db/database.dart';
+import '../../../shared/intensity_picker.dart';
+import '../../../shared/page_parts.dart';
+import '../../../shared/theme.dart';
 import '../providers/kb_providers.dart';
-import '../services/kb_ingest_task.dart';
 import '../services/kb_research_service.dart';
 import 'kb_ingest_wizard_page.dart';
 
@@ -28,46 +28,11 @@ class _KbResearchPageState extends ConsumerState<KbResearchPage> {
   KbResearchOutcome? _outcome;
 
   @override
-  void initState() {
-    super.initState();
-    _loadDefaultIntensity();
-  }
-
-  @override
   void dispose() {
     // 离开页面即停止后台搜集，避免继续消耗额度。
     _cancelRequested = true;
     _topicController.dispose();
     super.dispose();
-  }
-
-  Future<void> _loadDefaultIntensity() async {
-    try {
-      final db = ref.read(kbDbProvider);
-      if (db == null) return;
-      final code = await db.appSettingsDao.get(AppSettingKeys.defaultIntensity);
-      final resolved = (code == null || code.isEmpty) ? 'standard' : code;
-      if (mounted) setState(() => _intensityCode ??= resolved);
-    } catch (_) {
-      if (mounted) setState(() => _intensityCode ??= 'standard');
-    }
-  }
-
-  String? _shownIntensity(List<IntensityPreset> presets) =>
-      presets.any((preset) => preset.code == _intensityCode)
-      ? _intensityCode
-      : null;
-
-  IntensityParams _currentPreset(List<IntensityPreset> presets) {
-    for (final preset in presets) {
-      if (preset.code == _intensityCode) {
-        return IntensityParams.fromPreset(preset);
-      }
-    }
-    for (final preset in presets) {
-      if (preset.code == 'standard') return IntensityParams.fromPreset(preset);
-    }
-    return const IntensityParams(code: 'standard');
   }
 
   Future<void> _run() async {
@@ -80,13 +45,10 @@ class _KbResearchPageState extends ConsumerState<KbResearchPage> {
       _stage = '准备中…';
     });
     try {
-      final presets =
-          ref.read(intensityPresetsStreamProvider).value ??
-          const <IntensityPreset>[];
       final service = ref.read(kbResearchServiceProvider);
       final outcome = await service.run(
         topic: _topicController.text,
-        intensity: _currentPreset(presets),
+        intensity: ref.readIntensityParams(_intensityCode),
         fetchPages: _fetchPages,
         isCancelled: () => _cancelRequested,
         onStage: (stage) {
@@ -127,120 +89,70 @@ class _KbResearchPageState extends ConsumerState<KbResearchPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final presets =
-        ref.watch(intensityPresetsStreamProvider).value ??
-        const <IntensityPreset>[];
     final aiAvailable = ref.watch(kbAiAvailableProvider).value ?? false;
     final hasStructured = _outcome?.ingest?.result != null;
     return Scaffold(
       appBar: AppBar(title: const Text('AI 搜集资料')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+      body: PageBody(
         children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '输入主题，AI 会联网检索并自动整理成标准条目',
-                    style: theme.textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '使用 DeepSeek 的 Search / Fetch 能力收集资料，再按资料库 Schema '
-                    '结构化，进入入库预览后由你确认保存。',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          Text(
+            '输入主题，AI 会上网查资料并整理成条目，保存前由你确认。',
+            style: theme.textTheme.bodyMedium,
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: AppTheme.sectionGap),
           TextField(
             controller: _topicController,
             minLines: 2,
             maxLines: 4,
+            enabled: !_running,
             decoration: const InputDecoration(
-              labelText: '搜集主题',
+              labelText: '主题',
               hintText: '例如：唐朝五品官员的服饰、俸禄与上朝礼仪',
-              border: OutlineInputBorder(),
               alignLabelWithHint: true,
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: AppTheme.controlGap),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('读取网页全文'),
+            subtitle: const Text('更详细，也更慢、更费额度；一般用搜索摘要就够'),
+            value: _fetchPages,
+            onChanged: _running
+                ? null
+                : (value) => setState(() => _fetchPages = value),
+          ),
+          const SizedBox(height: AppTheme.controlGap),
           Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Expanded(
-                child: DropdownButtonFormField<String>(
-                  // 预设异步到达：只回显列表里存在的值，并在值变化时重建。
-                  key: ValueKey(_shownIntensity(presets)),
-                  initialValue: _shownIntensity(presets),
-                  decoration: const InputDecoration(
-                    labelText: '思考强度',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                  items: [
-                    for (final preset in presets)
-                      DropdownMenuItem(
-                        value: preset.code,
-                        child: Text(preset.name),
-                      ),
-                  ],
-                  onChanged: _running
-                      ? null
-                      : (code) => setState(() => _intensityCode = code),
-                ),
+              IntensityDropdown(
+                value: _intensityCode,
+                enabled: !_running,
+                onChanged: (code) => setState(() => _intensityCode = code),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: SwitchListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('抓取网页正文'),
-                  subtitle: const Text('搜索摘要通常够用；需要全文再开'),
-                  value: _fetchPages,
-                  onChanged: _running
+              if (_running)
+                OutlinedButton.icon(
+                  onPressed: _cancelRequested
                       ? null
-                      : (value) => setState(() => _fetchPages = value),
+                      : () => setState(() => _cancelRequested = true),
+                  icon: const Icon(Icons.stop_circle_outlined),
+                  label: Text(_cancelRequested ? '正在停止…' : '停止'),
+                )
+              else
+                FilledButton.icon(
+                  onPressed: aiAvailable ? _run : null,
+                  icon: const Icon(Icons.travel_explore),
+                  label: const Text('开始搜集'),
                 ),
-              ),
             ],
           ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: _running
-                    ? OutlinedButton.icon(
-                        onPressed: () =>
-                            setState(() => _cancelRequested = true),
-                        icon: const Icon(Icons.stop_circle_outlined),
-                        label: const Text('取消'),
-                      )
-                    : FilledButton.icon(
-                        onPressed: aiAvailable ? _run : null,
-                        icon: const Icon(Icons.travel_explore),
-                        label: const Text('开始搜集'),
-                      ),
-              ),
-            ],
-          ),
-          if (!aiAvailable)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                '请先在设置中配置 DeepSeek 的 API Key 并启用模型；'
-                'AI 搜集的搜索/抓取仅 DeepSeek 厂商支持。',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.error,
-                ),
-              ),
+          if (!aiAvailable) ...[
+            const SizedBox(height: AppTheme.panelGap),
+            const NoticeBar(
+              '需要先在设置里填写 DeepSeek 的 API Key 并启用模型，联网搜索只有 DeepSeek 提供。',
+              kind: NoticeKind.warning,
             ),
+          ],
           if (_running) ...[
             const SizedBox(height: 16),
             const LinearProgressIndicator(),
@@ -249,16 +161,7 @@ class _KbResearchPageState extends ConsumerState<KbResearchPage> {
           ],
           if (_error != null) ...[
             const SizedBox(height: 16),
-            Card(
-              color: theme.colorScheme.errorContainer,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(
-                  _error!,
-                  style: TextStyle(color: theme.colorScheme.onErrorContainer),
-                ),
-              ),
-            ),
+            NoticeBar(_error!, kind: NoticeKind.error),
           ],
           if (_outcome != null && !hasStructured) ...[
             const SizedBox(height: 16),
@@ -291,7 +194,7 @@ class _SearchSummary extends StatelessWidget {
           children: [
             Text(
               '已收集 ${outcome.items.length} 条资料'
-              '（检索词 ${outcome.queries.length} 个，抓取正文 ${outcome.fetchedPages} 页）',
+              '${outcome.fetchedPages > 0 ? '，读取全文 ${outcome.fetchedPages} 页' : ''}',
               style: theme.textTheme.titleSmall,
             ),
             if (outcome.queries.isNotEmpty) ...[
@@ -350,7 +253,7 @@ class _ResultCard extends StatelessWidget {
     final theme = Theme.of(context);
     final result = outcome.ingest!.result!;
     return Card(
-      color: theme.colorScheme.secondaryContainer,
+      color: theme.colorScheme.primaryContainer,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -362,8 +265,7 @@ class _ResultCard extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             Text(
-              '资料 ${outcome.items.length} 条 · 抓取正文 ${outcome.fetchedPages} 页 · '
-              '建议分类「${result.proposedCategory}」',
+              '参考了 ${outcome.items.length} 条资料，建议分类「${result.proposedCategory}」',
               style: theme.textTheme.bodySmall,
             ),
             const SizedBox(height: 12),

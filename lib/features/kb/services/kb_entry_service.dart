@@ -3,6 +3,10 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 
 import '../../../core/db/database.dart';
+import '../../../core/db/like.dart';
+import '../../../core/llm/json_extract.dart';
+
+export '../../../core/llm/json_extract.dart' show decodeStringList;
 
 /// 入库/编辑的输入载体（UI 层与向导共用）。
 class KbEntryInput {
@@ -166,8 +170,8 @@ class KbEntryService {
       ..where(
         (t) =>
             t.id.equals(id).not() &
-            (t.related.contains(jsonEncode(name)) |
-                t.related.contains(jsonEncode(previousName ?? name))),
+            (_mentions(t.related, name) |
+                _mentions(t.related, previousName ?? name)),
       );
     for (final other in await query.get()) {
       final references = decodeStringList(other.related);
@@ -193,6 +197,10 @@ class KbEntryService {
       await _db.kbRelationsDao.linkPair(entryId: id, relatedEntryId: other.id);
     }
   }
+
+  /// 粗筛 related 含该名称的行；名称中的 % 与 _ 按字面匹配。
+  static Expression<bool> _mentions(Expression<String> column, String name) =>
+      column.like('%${escapeLike(jsonEncode(name))}%', escapeChar: r'\');
 
   Future<void> _checkNameAvailable(String name, {int? exceptId}) async {
     final query = _db.select(_db.kbEntries)
@@ -235,11 +243,9 @@ class KbEntryService {
     final otherIds = rows
         .map((r) => r.entryId == entryId ? r.relatedEntryId : r.entryId)
         .toSet();
-    final result = <KbEntry>[];
-    for (final id in otherIds) {
-      final entry = await _db.kbEntriesDao.byId(id);
-      if (entry != null) result.add(entry);
-    }
+    final result = await (_db.select(
+      _db.kbEntries,
+    )..where((t) => t.id.isIn(otherIds))).get();
     result.sort((a, b) => a.entryName.compareTo(b.entryName));
     return result;
   }
@@ -254,22 +260,6 @@ class KbEntryService {
         .toSet()
         .toList();
   }
-}
-
-/// 解析 JSON 字符串数组字段（tags/related 等约定存原始 JSON 字符串）。
-List<String> decodeStringList(String raw) {
-  try {
-    final decoded = jsonDecode(raw);
-    if (decoded is List) {
-      return [
-        for (final item in decoded)
-          if (item != null) '$item',
-      ];
-    }
-  } catch (_) {
-    // 损坏数据按空处理。
-  }
-  return const [];
 }
 
 /// 解析 JSON 对象字段（extra）。

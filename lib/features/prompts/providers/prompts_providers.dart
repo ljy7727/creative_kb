@@ -94,11 +94,6 @@ final promptVersionsProvider = StreamProvider.family<List<PromptVersion>, int>(
       ref.watch(promptRepositoryProvider).watchVersions(promptId),
 );
 
-/// 思考强度预设（生成/优化/提取变量处共用的强度选择器数据源，docs/02 A4）。
-final intensityPresetsProvider = StreamProvider<List<IntensityPreset>>(
-  (ref) => ref.watch(appDatabaseProvider).intensityPresetsDao.watchAll(),
-);
-
 /// 灵感碎片列表（生成页选择数据源；直接读骨架 DAO，避免耦合 fragments 模块进度）。
 final promptSourceFragmentsProvider = StreamProvider<List<Fragment>>(
   (ref) => ref.watch(appDatabaseProvider).fragmentsDao.watchAll(),

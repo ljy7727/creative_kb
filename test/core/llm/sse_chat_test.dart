@@ -110,23 +110,23 @@ void main() {
       expect(result.finishReason, isNull);
     });
 
-    test('usage 缺失：按字符数/4 估算并标记 estimated=true', () async {
+    test('usage 缺失：按中英文分别估算并标记 estimated=true', () async {
       final adapter = FakeAdapter(
         (_) async => sseResponse([
           chatChunkData(delta: '你'),
-          chatChunkData(delta: '好世界'), // 输出共 4 字符 → 1 token
+          chatChunkData(delta: '好世界'), // 4 个汉字 × 0.6 → 3 token
           'data: [DONE]',
         ]),
       );
       final result = await _clientWith(adapter).chat(
         provider: _provider,
         model: 'deepseek-chat',
-        // 输入共 6 字符 → 2 tokens
+        // 6 个汉字 × 0.6 → 4 token
         messages: const [ChatMessage.system('你是助手'), ChatMessage.user('你好')],
       );
       expect(result.usage.estimated, isTrue);
-      expect(result.usage.inputTokens, 2);
-      expect(result.usage.outputTokens, 1);
+      expect(result.usage.inputTokens, 4);
+      expect(result.usage.outputTokens, 3);
     });
 
     test('finish_reason 与 extra 透传', () async {
@@ -198,6 +198,62 @@ void main() {
       expect(vectors, hasLength(2));
       expect(vectors[0], [1.0, 2.0]);
       expect(vectors[1], [3.0, 4.0]);
+    });
+  });
+
+  group('stream_options 与中途停止', () {
+    Future<ChatResult> chat(
+      FakeAdapter adapter, {
+      void Function(String)? onDelta,
+    }) => _clientWith(adapter).chat(
+      provider: _provider,
+      model: 'm',
+      messages: const [ChatMessage.user('hi')],
+      onDelta: onDelta,
+    );
+    bool hasOption(RequestOptions request) =>
+        (request.data! as Map).containsKey('stream_options');
+
+    test('服务不认识 stream_options 时去掉后重发一次', () async {
+      final sent = <bool>[];
+      final adapter = FakeAdapter((request) async {
+        sent.add(hasOption(request));
+        return sent.length == 1
+            ? errorResponse(400, message: 'Unknown field: stream_options')
+            : sseResponse([chatChunkData(delta: 'ok'), 'data: [DONE]']);
+      });
+      expect((await chat(adapter)).content, 'ok');
+      expect(sent, [true, false]);
+    });
+
+    test('其他 400 错误不重发', () async {
+      final adapter = FakeAdapter(
+        (_) async => errorResponse(400, message: 'bad model'),
+      );
+      await expectLater(chat(adapter), throwsA(isA<LlmException>()));
+      expect(adapter.requests, hasLength(1));
+    });
+
+    test('onDelta 抛出的异常原样透出，不再接收后续内容', () async {
+      final adapter = FakeAdapter(
+        (_) async => sseResponse([
+          chatChunkData(delta: '一'),
+          chatChunkData(delta: '二'),
+          'data: [DONE]',
+        ]),
+      );
+      final seen = <String>[];
+      await expectLater(
+        chat(
+          adapter,
+          onDelta: (delta) {
+            seen.add(delta);
+            throw const FormatException('停止');
+          },
+        ),
+        throwsFormatException,
+      );
+      expect(seen, ['一']);
     });
   });
 }

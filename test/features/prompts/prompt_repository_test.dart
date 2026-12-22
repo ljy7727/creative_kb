@@ -56,7 +56,7 @@ void main() {
     expect(prompt.body, 'V1');
     expect(prompt.currentVersionId, versions.first.id);
     expect(versions.first.body, 'V1');
-    expect(versions.first.note, contains('回滚自版本 #${v1.id}'));
+    expect(versions.first.note, '回滚自第 1 版');
   });
 
   test('rollbackToVersion 对不存在的版本抛 StateError', () async {

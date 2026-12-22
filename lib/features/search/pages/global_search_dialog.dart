@@ -101,18 +101,23 @@ Future<void> openGlobalSearchHit(
       );
     case GlobalSearchKind.chapter:
       final chapter = await db?.bookChaptersDao.byId(hit.id);
-      if (chapter == null) {
+      if (db == null || chapter == null) {
         if (context.mounted) {
           ScaffoldMessenger.of(context)
               .showSnackBar(const SnackBar(content: Text('章节已不存在')));
         }
         return;
       }
+      final chapters = await db.bookChaptersDao.byBook(chapter.bookId);
       if (!context.mounted) return;
       await navigator.push(
         MaterialPageRoute<void>(
-          builder: (_) =>
-              BookReaderPage(title: chapter.title, content: chapter.content),
+          builder: (_) => BookReaderPage(
+            chapters: chapters,
+            initialIndex: chapters
+                .indexWhere((item) => item.id == chapter.id)
+                .clamp(0, chapters.length - 1),
+          ),
         ),
       );
     case GlobalSearchKind.memo:

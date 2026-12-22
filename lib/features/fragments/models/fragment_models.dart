@@ -2,6 +2,8 @@
 // 纯 Dart，不依赖 Flutter，便于单测（docs/02 B2）。
 import 'dart:convert';
 
+import '../../../core/llm/json_extract.dart';
+
 /// 灵感优化业务失败（中文 message 可直接展示给用户）。
 class FragmentOptimizeException implements Exception {
   const FragmentOptimizeException(
@@ -109,34 +111,15 @@ class FragmentOptimizeItem {
   }
 }
 
-/// 剥离 ```json / ``` 围栏；部分模型会附加前后说明文字，截取首个 { 到末个 }。
-String stripJsonFences(String raw) {
-  var text = raw.trim();
-  final fence = RegExp(r'^```[a-zA-Z]*\s*([\s\S]*?)\s*```$');
-  final match = fence.firstMatch(text);
-  if (match != null) {
-    text = match.group(1)!.trim();
-  }
-  if (!text.startsWith('{')) {
-    final start = text.indexOf('{');
-    final end = text.lastIndexOf('}');
-    if (start >= 0 && end > start) {
-      text = text.substring(start, end + 1);
-    }
-  }
-  return text;
-}
-
 /// 解析并校验模型输出（docs/01 第五节：结构化输出契约校验，语义同
 /// core/llm StructuredOutput，本模块自带以保持可独立运行与测试）。
 /// 不符合契约时抛 [FragmentContractException]。
 List<FragmentOptimizeItem> parseOptimizeOutput(String raw) {
-  Object? decoded;
-  try {
-    decoded = jsonDecode(stripJsonFences(raw));
-  } on FormatException catch (e) {
-    throw FragmentContractException('输出不是合法 JSON：${e.message}');
+  final extraction = extractJson(raw);
+  if (!extraction.ok) {
+    throw FragmentContractException('输出不是合法 JSON：${extraction.error}');
   }
+  final decoded = extraction.value;
   if (decoded is! Map) {
     throw const FragmentContractException('输出必须是 JSON 对象');
   }
@@ -219,62 +202,6 @@ class FragmentAiMeta {
     } catch (_) {
       return null;
     }
-  }
-}
-
-/// 强度预设参数（intensity_presets.params 的 key 与 LlmClient 对齐，docs/02 A4）。
-class OptimizeParams {
-  const OptimizeParams({
-    this.temperature,
-    this.maxTokens,
-    this.extra = const {},
-  });
-
-  final double? temperature;
-  final int? maxTokens;
-  final Map<String, dynamic> extra;
-
-  static OptimizeParams fromPresetJson(String paramsJson) {
-    if (paramsJson.trim().isEmpty) return const OptimizeParams();
-    try {
-      final decoded = jsonDecode(paramsJson);
-      if (decoded is! Map) return const OptimizeParams();
-      final map = Map<String, dynamic>.from(decoded);
-      return OptimizeParams(
-        temperature: (map['temperature'] as num?)?.toDouble(),
-        maxTokens: (map['maxTokens'] as num?)?.toInt(),
-        extra: map['extra'] is Map
-            ? Map<String, dynamic>.from(map['extra'] as Map)
-            : const {},
-      );
-    } catch (_) {
-      return const OptimizeParams();
-    }
-  }
-
-  /// 单次额度上限以 max_tokens 封顶（docs/02 A5）。
-  OptimizeParams cappedMaxTokens(int cap) {
-    final current = maxTokens;
-    if (cap <= 0 || (current != null && current <= cap)) return this;
-    return OptimizeParams(
-      temperature: temperature,
-      maxTokens: cap,
-      extra: extra,
-    );
-  }
-}
-
-/// 解析 fragments.tags（JSON 数组字符串）；损坏数据返回空列表。
-List<String> decodeTags(String tagsJson) {
-  try {
-    final decoded = jsonDecode(tagsJson);
-    if (decoded is! List) return const [];
-    return [
-      for (final t in decoded)
-        if (t is String && t.trim().isNotEmpty) t,
-    ];
-  } catch (_) {
-    return const [];
   }
 }
 

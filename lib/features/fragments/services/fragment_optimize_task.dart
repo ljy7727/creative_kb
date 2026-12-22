@@ -12,6 +12,8 @@ import 'package:flutter_riverpod/misc.dart';
 
 import '../../../core/db/database.dart';
 import '../../../core/db/database_provider.dart';
+import '../../../core/llm/intensity.dart';
+import '../../../core/llm/json_extract.dart';
 import '../../../core/tasks/task_runner.dart';
 import '../../../core/tasks/task_runner_provider.dart';
 import '../models/fragment_models.dart';
@@ -102,6 +104,7 @@ class FragmentOptimizeTask {
         intensityCode: params.intensityCode,
         maxTokensCap: context.maxTokensCap,
         isCancelled: () => context.isCancelled,
+        onActivity: context.heartbeat,
         onUsage: (usage) => context.reportUsage(
           providerName: usage.providerName,
           model: usage.modelId,
@@ -125,6 +128,7 @@ class FragmentOptimizeTask {
     required String intensityCode,
     int? maxTokensCap,
     bool Function()? isCancelled,
+    void Function()? onActivity,
     void Function(FragmentUsageReport report)? onUsage,
   }) async {
     final fragment = await db.fragmentsDao.byId(fragmentId);
@@ -133,10 +137,11 @@ class FragmentOptimizeTask {
     }
 
     final preset = await db.intensityPresetsDao.byCode(intensityCode);
-    var params = OptimizeParams.fromPresetJson(preset?.params ?? '{}');
-    if (maxTokensCap != null && maxTokensCap > 0) {
-      params = params.cappedMaxTokens(maxTokensCap);
-    }
+    final params =
+        (preset == null
+                ? const IntensityParams()
+                : IntensityParams.fromPreset(preset))
+            .capped(maxTokensCap);
 
     final pick = await pickOptimizeModel(db);
     if (pick == null) {
@@ -172,6 +177,7 @@ class FragmentOptimizeTask {
         baseUrl: pick.provider.baseUrl,
         keyRef: pick.provider.keyRef!,
         modelId: pick.model.modelId,
+        onActivity: onActivity,
       );
       stopwatch.stop();
       onUsage?.call(
@@ -225,6 +231,7 @@ class FragmentOptimizeTask {
           ),
         );
       }
+      if (isCancelled?.call() ?? false) throw const TaskCancelledException();
       await db.fragmentsDao.markFailed(
         fragmentId,
         aiMetaWithError(error.message),
@@ -264,11 +271,12 @@ class FragmentOptimizeTask {
   >
   _requestItems({
     required String rawText,
-    required OptimizeParams params,
+    required IntensityParams params,
     required String providerName,
     required String baseUrl,
     required String keyRef,
     required String modelId,
+    void Function()? onActivity,
   }) async {
     const maxRetries = 2;
     var userPrompt = FragmentOptimizePrompt.userPrompt(rawText);
@@ -285,6 +293,7 @@ class FragmentOptimizeTask {
           keyRef: keyRef,
           modelId: modelId,
           params: params,
+          onActivity: onActivity,
         ),
       );
       inputTokens += reply.inputTokens;
@@ -340,7 +349,7 @@ class FragmentOptimizeTask {
     // 重新优化：替换上次拆分产生的派生行，避免重复累积。
     await removeDerivedRows(db, fragment.id);
 
-    final userTags = decodeTags(current.tags);
+    final userTags = decodeStringList(current.tags);
 
     final first = items.first;
     await db.fragmentsDao.applyOptimization(

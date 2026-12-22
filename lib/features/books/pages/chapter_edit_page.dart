@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/db/database.dart';
+import '../../../shared/dialogs.dart';
+import '../../../shared/page_parts.dart';
 import '../../../shared/theme.dart';
 import '../providers/books_providers.dart';
 
@@ -62,55 +64,51 @@ class _ChapterEditPageState extends ConsumerState<ChapterEditPage> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _saving = false);
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('保存失败：$e')));
+      showToast(context, '保存失败：$e');
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.chapter == null ? '添加章节' : '编辑章节'),
-        actions: [
-          Padding(
-            padding: AppTheme.actionPadding,
-            child: FilledButton(
-              onPressed: _saving ? null : _save,
-              child: Text(_saving ? '保存中…' : '保存'),
+    return UnsavedGuard(
+      isDirty: () =>
+          !_saving &&
+          (_titleController.text != (widget.chapter?.title ?? '') ||
+              _contentController.text != (widget.chapter?.content ?? '')),
+      label: '章节',
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(widget.chapter == null ? '添加章节' : '编辑章节'),
+          actions: [
+            Padding(
+              padding: AppTheme.actionPadding,
+              child: FilledButton(
+                onPressed: _saving ? null : _save,
+                child: Text(_saving ? '保存中…' : '保存'),
+              ),
             ),
-          ),
-        ],
-      ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 900),
-          child: ListView(
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: AppTheme.scrollPadding(context),
-            children: [
-              TextField(
-                controller: _titleController,
-                decoration: const InputDecoration(
-                  labelText: '章节标题（可空，默认第 N 章）',
-                  border: OutlineInputBorder(),
-                ),
+          ],
+        ),
+        body: PageBody(
+          maxWidth: 860,
+          children: [
+            TextField(
+              controller: _titleController,
+              decoration: const InputDecoration(labelText: '章节标题（可不填）'),
+            ),
+            const SizedBox(height: AppTheme.panelGap),
+            TextField(
+              controller: _contentController,
+              minLines: 14,
+              maxLines: null,
+              keyboardType: TextInputType.multiline,
+              decoration: const InputDecoration(
+                labelText: '正文',
+                helperText: '支持 Markdown 排版，例如 ## 小标题、**加粗**',
+                alignLabelWithHint: true,
               ),
-              const SizedBox(height: AppTheme.panelGap),
-              TextField(
-                controller: _contentController,
-                minLines: 14,
-                maxLines: null,
-                keyboardType: TextInputType.multiline,
-                decoration: const InputDecoration(
-                  labelText: '正文（Markdown；图片可用 assets/... 或 http(s) 链接）',
-                  alignLabelWithHint: true,
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

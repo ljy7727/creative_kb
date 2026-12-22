@@ -38,6 +38,10 @@ class KbEntriesDao extends DatabaseAccessor<AppDatabase>
   Future<KbEntry?> byId(int id) =>
       (select(kbEntries)..where((t) => t.id.equals(id))).getSingleOrNull();
 
+  /// 单条流；删除后发出 null。
+  Stream<KbEntry?> watchById(int id) =>
+      (select(kbEntries)..where((t) => t.id.equals(id))).watchSingleOrNull();
+
   /// 旧库可能存在重名条目（表上无唯一约束），取最早的一条。
   Future<KbEntry?> byName(String entryName) =>
       (select(kbEntries)

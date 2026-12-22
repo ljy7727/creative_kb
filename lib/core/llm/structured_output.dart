@@ -1,10 +1,11 @@
 // 结构化输出（docs/01 第五节 / docs/02 A1）：
 // 剥离 ```json 围栏 → jsonDecode → 按 Schema 校验必填与类型 → 失败拼错误重试 ≤2。
-import 'dart:convert';
-
 import 'intensity.dart';
+import 'json_extract.dart';
 import 'llm_client.dart';
 import 'providers.dart';
+
+export 'json_extract.dart' show JsonExtraction, extractJson;
 
 // ---------------------------------------------------------------------------
 // Schema 定义
@@ -172,89 +173,6 @@ String _typeName(Object? value) {
 }
 
 // ---------------------------------------------------------------------------
-// JSON 提取（剥离围栏与前后杂质）
-// ---------------------------------------------------------------------------
-
-class JsonExtraction {
-  const JsonExtraction(this.value) : error = null;
-  const JsonExtraction.failure(this.error) : value = null;
-
-  final Object? value;
-  final String? error;
-
-  bool get ok => error == null;
-}
-
-/// 从模型原始输出提取首个平衡的 JSON 值：
-/// 1. 剥离 ```json / ``` 围栏；
-/// 2. 忽略 JSON 前后的说明性文字，按括号配对截取首个 `{...}` 或 `[...]`；
-/// 3. jsonDecode 失败返回 error。
-JsonExtraction extractJson(String raw) {
-  var text = raw.trim();
-  if (text.startsWith('```')) {
-    final firstNewline = text.indexOf('\n');
-    if (firstNewline >= 0) text = text.substring(firstNewline + 1);
-    final closing = text.lastIndexOf('```');
-    if (closing >= 0) text = text.substring(0, closing);
-    text = text.trim();
-  }
-  final start = _firstJsonStart(text);
-  if (start < 0) {
-    return const JsonExtraction.failure('输出中未找到 JSON 内容');
-  }
-  final end = _balancedEnd(text, start);
-  if (end < 0) {
-    return const JsonExtraction.failure('JSON 括号不配对，输出被截断');
-  }
-  final candidate = text.substring(start, end + 1);
-  try {
-    return JsonExtraction(jsonDecode(candidate));
-  } on FormatException catch (e) {
-    return JsonExtraction.failure('JSON 解析失败：${e.message}');
-  }
-}
-
-int _firstJsonStart(String text) {
-  final obj = text.indexOf('{');
-  final arr = text.indexOf('[');
-  if (obj < 0) return arr;
-  if (arr < 0) return obj;
-  return obj < arr ? obj : arr;
-}
-
-/// 从 [start]（必为 { 或 [）起扫描，返回与之配对的结束下标；未闭合返回 -1。
-/// 字符串内的括号与转义不参与配对。
-int _balancedEnd(String text, int start) {
-  final open = text[start];
-  final close = open == '{' ? '}' : ']';
-  var depth = 0;
-  var inString = false;
-  var escaped = false;
-  for (var i = start; i < text.length; i++) {
-    final ch = text[i];
-    if (inString) {
-      if (escaped) {
-        escaped = false;
-      } else if (ch == '\\') {
-        escaped = true;
-      } else if (ch == '"') {
-        inString = false;
-      }
-      continue;
-    }
-    if (ch == '"') {
-      inString = true;
-    } else if (ch == open) {
-      depth++;
-    } else if (ch == close) {
-      depth--;
-      if (depth == 0) return i;
-    }
-  }
-  return -1;
-}
-
-// ---------------------------------------------------------------------------
 // StructuredOutput 请求器
 // ---------------------------------------------------------------------------
 
@@ -297,6 +215,8 @@ class StructuredFailure<T> extends StructuredResult<T> {
 class StructuredOutput {
   StructuredOutput({required this.client, this.maxRetries = 2});
 
+  static const truncatedMessage = '输出达到长度上限被截断，请缩短原文、换更高的思考强度或调大单次上限';
+
   /// 底层对话客户端（只读公开字段，命名参数 client 保持不变）。
   final LlmClient client;
 
@@ -310,6 +230,7 @@ class StructuredOutput {
   /// LlmException（计入任务级网络重试，与本校验重试相互独立）。
   ///
   /// [onDelta] 只在首次尝试时回调，重试修正不重复推送流式文本。
+  /// [onActivity] 每次尝试收到任何流式片段都会回调；从中抛异常即中止请求。
   /// [onUsage] 每次请求返回后回调一次（含校验失败的尝试），供调用方累计记账。
   Future<StructuredResult<T>> request<T>({
     required ProviderConfig provider,
@@ -319,6 +240,7 @@ class StructuredOutput {
     required T Function(Map<String, dynamic> json) decode,
     IntensityParams? intensity,
     void Function(String delta)? onDelta,
+    void Function()? onActivity,
     void Function(UsageInfo usage)? onUsage,
   }) async {
     final p = intensity?.toChatParams();
@@ -336,7 +258,12 @@ class StructuredOutput {
         topP: p?.topP,
         maxTokens: p?.maxTokens,
         extra: p?.extra,
-        onDelta: attempt == 0 ? onDelta : null,
+        onDelta: onDelta == null && onActivity == null
+            ? null
+            : (delta) {
+                onActivity?.call();
+                if (attempt == 0 && delta.isNotEmpty) onDelta?.call(delta);
+              },
       );
       onUsage?.call(result.usage);
       lastRaw = result.content;
@@ -354,6 +281,16 @@ class StructuredOutput {
         } catch (e) {
           violations = [SchemaViolation(path: r'$', message: '结果映射失败：$e')];
         }
+      }
+      // 撞上输出上限时，同样的上限重试只会再截断一次并重复计费。
+      if (result.finishReason == 'length') {
+        return StructuredFailure<T>(
+          violations: const [
+            SchemaViolation(path: r'$', message: truncatedMessage),
+          ],
+          attempts: attempt + 1,
+          rawText: lastRaw,
+        );
       }
       if (attempt >= maxRetries) {
         return StructuredFailure<T>(

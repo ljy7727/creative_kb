@@ -64,35 +64,40 @@ class BookImportService {
   final Dio _dio;
 
   /// 从 TXT/MD 文件导入；多选时每本书一条。
-  Future<List<ImportedBook>> importFiles(List<PlatformFile> files) async {
+  /// 逐个导入文件：某个文件过大或读不出来只跳过它，不影响其余文件。
+  Future<({List<ImportedBook> books, List<String> skipped})> importFiles(
+    List<PlatformFile> files,
+  ) async {
     final books = <ImportedBook>[];
+    final skipped = <String>[];
     for (final file in files) {
-      // 先看文件大小，避免把误选的超大文件整体读进内存。
-      final size = await file.length();
-      if (size != null && size > _maxHtmlBytes) {
-        throw BookImportException('文件过大（>3MB）：${file.name}');
+      try {
+        // 先看文件大小，避免把误选的超大文件整体读进内存。
+        final size = await file.length();
+        if (size != null && size > _maxHtmlBytes) {
+          throw const BookImportException('超过 3MB');
+        }
+        final bytes = await file.readAsBytes();
+        if (bytes.length > _maxHtmlBytes) {
+          throw const BookImportException('超过 3MB');
+        }
+        final text = decodeText(bytes).trim();
+        if (text.isEmpty) throw const BookImportException('没有文字内容');
+        final dot = file.name.lastIndexOf('.');
+        books.add(
+          ImportedBook(
+            title: dot > 0 ? file.name.substring(0, dot) : file.name,
+            author: '',
+            chapters: splitChapters(text),
+          ),
+        );
+      } on BookImportException catch (error) {
+        skipped.add('${file.name}（${error.message}）');
+      } catch (_) {
+        skipped.add('${file.name}（读取失败）');
       }
-      final bytes = await file.xFile.readAsBytes();
-      if (bytes.length > _maxHtmlBytes) {
-        throw BookImportException('文件过大（>3MB）：${file.name}');
-      }
-      final text = decodeText(bytes).trim();
-      if (text.isEmpty) continue;
-      final baseName = file.name.contains('.')
-          ? file.name.substring(0, file.name.lastIndexOf('.'))
-          : file.name;
-      books.add(
-        ImportedBook(
-          title: baseName,
-          author: '',
-          chapters: splitChapters(text),
-        ),
-      );
     }
-    if (books.isEmpty) {
-      throw const BookImportException('没有可导入的文本内容');
-    }
-    return books;
+    return (books: books, skipped: skipped);
   }
 
   /// 从网页链接导入（安全校验见文件头注释）。

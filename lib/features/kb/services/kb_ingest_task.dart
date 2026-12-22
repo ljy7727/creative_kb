@@ -1,41 +1,14 @@
 import 'dart:convert';
 
-import 'package:drift/drift.dart';
-
-import '../../../core/db/app_setting_keys.dart';
 import '../../../core/db/database.dart';
-import '../../../core/tasks/cost_estimator.dart';
+import '../../../core/llm/intensity.dart';
+import '../../../core/llm/llm_client.dart' show estimateTokens;
+import '../../../core/tasks/usage_ledger.dart';
 import '../models/kb_ingest_models.dart';
 import '../models/kb_schema.dart';
 import 'kb_ai_gateway.dart';
 
-/// 思考强度参数（intensity_presets.params JSON：temperature/maxTokens）。
-class IntensityParams {
-  const IntensityParams({required this.code, this.temperature, this.maxTokens});
-
-  factory IntensityParams.fromPreset(IntensityPreset preset) {
-    double? temperature;
-    int? maxTokens;
-    try {
-      final params = jsonDecode(preset.params);
-      if (params is Map<String, dynamic>) {
-        temperature = (params['temperature'] as num?)?.toDouble();
-        maxTokens = (params['maxTokens'] as num?)?.toInt();
-      }
-    } catch (_) {
-      // 非法 params 按无参处理。
-    }
-    return IntensityParams(
-      code: preset.code,
-      temperature: temperature,
-      maxTokens: maxTokens,
-    );
-  }
-
-  final String code;
-  final double? temperature;
-  final int? maxTokens;
-}
+export '../../../core/llm/intensity.dart' show IntensityParams;
 
 /// 入库任务执行结果（UI 据此渲染步骤 2→3）。
 class KbIngestOutcome {
@@ -43,6 +16,7 @@ class KbIngestOutcome {
     this.result,
     this.error,
     this.blocked = false,
+    this.cancelled = false,
     this.attempts = 0,
     this.inputTokens = 0,
     this.outputTokens = 0,
@@ -55,21 +29,31 @@ class KbIngestOutcome {
 
   /// true = 被日额度拦截（docs/02 A5）。
   final bool blocked;
+
+  /// true = 用户主动取消，不作为错误展示。
+  final bool cancelled;
   final int attempts;
   final int inputTokens;
   final int outputTokens;
+}
+
+/// 用户取消时由流式回调抛出，用来立即断开请求。
+class _IngestCancelled implements Exception {
+  const _IngestCancelled();
 }
 
 /// KbIngestTask（docs/02 D2 第2步）：清洗 + 分类 + 结构化。
 /// JSON 校验失败自动重试 ≤2 次（共 ≤3 次调用，docs/01 第五节）；
 /// 全链路写 task_queue 与 usage_log（module=kb, taskType=kb_ingest）。
 class KbIngestTask {
-  KbIngestTask(this._db, {required this.gateway, required this.loadSchemas});
+  KbIngestTask(this._db, {required this.gateway, required this.loadSchemas})
+    : _ledger = UsageLedger(_db);
 
   static const module = 'kb';
   static const taskType = 'kb_ingest';
 
   final AppDatabase _db;
+  final UsageLedger _ledger;
   final KbAiGateway gateway;
 
   /// Schema 注册表读取器（热加载：每次执行现读目录）。
@@ -79,46 +63,24 @@ class KbIngestTask {
     required String rawText,
     required IntensityParams intensity,
     int? minMaxTokens,
+    bool Function()? isCancelled,
   }) async {
-    // —— 额度防护：日上限（docs/01 第三节；拦截也要留下用量记录供看板可见）。
-    final settings = await _db.appSettingsDao.getAll();
-    final dailyMax = int.tryParse(
-      settings[AppSettingKeys.dailyMaxTokens] ?? '',
+    // —— 额度防护（docs/01 第三节；拦截也要留下用量记录供看板可见）。
+    final blocked = await _ledger.blockIfExceeded(
+      module: module,
+      taskType: taskType,
+      presetCode: intensity.code,
     );
-    if (dailyMax != null && dailyMax > 0) {
-      final today = await _db.usageLogDao.todayTokens();
-      if (today >= dailyMax) {
-        await _logUsage(
-          providerName: '-',
-          model: '-',
-          presetCode: intensity.code,
-          inputTokens: 0,
-          outputTokens: 0,
-          durationMs: 0,
-          status: UsageStatus.blocked,
-          error: '今日额度已用尽（$today/$dailyMax），任务被拦截',
-        );
-        return KbIngestOutcome(
-          blocked: true,
-          error: '今日 token 额度已用尽（已用 $today / 上限 $dailyMax），可在设置中调整限额',
-        );
-      }
-    }
-    // 单次上限以 max_tokens 封顶；minMaxTokens 抬底（AI 搜集素材量大，
-    // 低档位的 2048/4096 会把 JSON 输出截断成非法格式）。
+    if (blocked != null) return KbIngestOutcome(blocked: true, error: blocked);
+
+    // minMaxTokens 抬底（AI 搜集素材量大，低档位的上限会把 JSON 截断），
+    // 最后再以单次上限封顶。
     var maxTokens = intensity.maxTokens;
     if (minMaxTokens != null &&
         (maxTokens == null || maxTokens < minMaxTokens)) {
       maxTokens = minMaxTokens;
     }
-    final singleMax = int.tryParse(
-      settings[AppSettingKeys.singleTaskMaxTokens] ?? '',
-    );
-    if (singleMax != null &&
-        singleMax > 0 &&
-        (maxTokens == null || maxTokens > singleMax)) {
-      maxTokens = singleMax;
-    }
+    maxTokens = await _ledger.capMaxTokens(maxTokens);
 
     // —— 队列行（可审计；向导内联执行，进度由向导页呈现）。
     final schemas = await loadSchemas();
@@ -148,8 +110,8 @@ class KbIngestTask {
     var user = baseUser;
     var inputTokens = 0;
     var outputTokens = 0;
-    var providerName = '-';
-    var model = '-';
+    var providerName = '';
+    var model = '';
     String? lastError;
     var attempts = 0;
     const maxAttempts = 3; // 首次 + 重试 ≤2
@@ -157,12 +119,43 @@ class KbIngestTask {
     for (var attempt = 1; attempt <= maxAttempts; attempt++) {
       attempts = attempt;
       final KbAiCompletion completion;
+      var receivedTokens = 0;
       try {
         completion = await gateway.complete(
           system: system,
           user: user,
           temperature: intensity.temperature,
+          topP: intensity.topP,
           maxTokens: maxTokens,
+          extra: intensity.toChatParams().extra,
+          onDelta: (delta) {
+            receivedTokens += estimateTokens(delta);
+            if (isCancelled?.call() ?? false) throw const _IngestCancelled();
+          },
+        );
+      } on _IngestCancelled {
+        // 断开前已生成的部分厂商照常计费，按估算值记账。
+        inputTokens += estimateTokens(system) + estimateTokens(user);
+        outputTokens += receivedTokens;
+        await _db.taskQueueDao.markCancelled(queueId);
+        final picked = await gateway.currentModel();
+        await _ledger.record(
+          module: module,
+          taskType: taskType,
+          providerName: picked?.providerName ?? providerName,
+          model: picked?.model ?? model,
+          presetCode: intensity.code,
+          inputTokens: inputTokens,
+          outputTokens: outputTokens,
+          durationMs: watch.elapsedMilliseconds,
+          status: UsageStatus.error,
+          error: '用户取消（用量为估算值）',
+        );
+        return KbIngestOutcome(
+          cancelled: true,
+          attempts: attempt,
+          inputTokens: inputTokens,
+          outputTokens: outputTokens,
         );
       } catch (e) {
         lastError = '调用模型失败：$e';
@@ -183,7 +176,9 @@ class KbIngestTask {
             'proposedSchemaId': result.proposedSchemaId,
           }),
         );
-        await _logUsage(
+        await _ledger.record(
+          module: module,
+          taskType: taskType,
           providerName: completion.providerName,
           model: completion.model,
           presetCode: intensity.code,
@@ -202,7 +197,8 @@ class KbIngestTask {
         lastError = e.message;
         if (attempt < maxAttempts) {
           // 校验错误拼回消息重试（docs/01 第五节）。
-          final truncated = _looksTruncated(completion.text);
+          final truncated =
+              completion.truncated || _looksTruncated(completion.text);
           user =
               '$baseUser\n\n'
               '你上一次的输出未通过校验，错误：\n'
@@ -219,7 +215,9 @@ class KbIngestTask {
       success: false,
       error: lastError,
     );
-    await _logUsage(
+    await _ledger.record(
+      module: module,
+      taskType: taskType,
       providerName: providerName,
       model: model,
       presetCode: intensity.code,
@@ -232,7 +230,7 @@ class KbIngestTask {
     var userError = lastError;
     if (userError != null && userError.contains('不是合法 JSON')) {
       userError =
-          '$userError（输出可能过长被截断：可到「设置 → 用量」调大单次上限，'
+          '$userError（输出可能过长被截断：可到「设置 → 额度上限」调大单次上限，'
           '或换更简短的资料重试）';
     }
     return KbIngestOutcome(
@@ -298,39 +296,5 @@ $schemaDesc
 
 【已有条目】
 $namesDesc''';
-  }
-
-  Future<void> _logUsage({
-    required String providerName,
-    required String model,
-    required String presetCode,
-    required int inputTokens,
-    required int outputTokens,
-    required int durationMs,
-    required UsageStatus status,
-    String? error,
-  }) async {
-    final cost = model != '-' && inputTokens + outputTokens > 0
-        ? await CostEstimator(_db).estimate(
-            modelId: model,
-            inputTokens: inputTokens,
-            outputTokens: outputTokens,
-          )
-        : null;
-    return _db.usageLogDao.add(
-      UsageLogsCompanion.insert(
-        module: module,
-        taskType: taskType,
-        providerName: providerName,
-        model: model,
-        presetCode: Value(presetCode),
-        inputTokens: Value(inputTokens),
-        outputTokens: Value(outputTokens),
-        costEstimate: Value(cost),
-        durationMs: Value(durationMs),
-        status: status,
-        error: Value(error),
-      ),
-    );
   }
 }

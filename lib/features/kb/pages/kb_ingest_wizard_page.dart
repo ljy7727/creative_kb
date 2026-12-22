@@ -5,16 +5,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/db/app_setting_keys.dart';
 import '../../../core/db/database.dart';
 import '../../../core/tasks/task_runner_provider.dart';
+import '../../../shared/dialogs.dart';
 import '../../../shared/empty_state.dart';
+import '../../../shared/intensity_picker.dart';
+import '../../../shared/page_parts.dart';
+import '../../../shared/tag_chip_list.dart';
+import '../../../shared/theme.dart';
 import '../../books/services/book_import_service.dart';
 import '../models/kb_ingest_models.dart';
 import '../models/kb_schema.dart';
 import '../providers/kb_providers.dart';
 import '../services/kb_entry_service.dart';
-import '../services/kb_ingest_task.dart';
 import '../services/kb_vector_task.dart';
 import '../widgets/kb_widgets.dart';
 
@@ -53,8 +56,8 @@ class _Draft {
     this.tags = const <String>[],
     this.related = const <String>[],
     this.credibility,
-    this.extra = const <String, Object?>{},
-  });
+    Map<String, Object?>? extra,
+  }) : extra = extra ?? <String, Object?>{};
 
   bool include = true;
   String entryName;
@@ -73,10 +76,14 @@ enum _Step { input, ai, mapping, preview, ingest }
 class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
   _Step _step = _Step.input;
   final _textController = TextEditingController();
+
+  /// 从灵感等处带进来的原文，丢了也能找回，不算未保存。
+  String _prefilled = '';
   String? _intensityCode;
   bool _aiUsed = false;
 
   bool _aiRunning = false;
+  bool _aiCancelRequested = false;
   bool _manualRunning = false;
   String? _aiError;
 
@@ -95,6 +102,7 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
     final initial = widget.initialText;
     if (initial != null && initial.isNotEmpty) {
       _textController.text = initial;
+      _prefilled = initial;
     }
     final fragmentId = widget.fragmentId;
     if (fragmentId != null) {
@@ -108,11 +116,12 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
         _applyPrecomputed(precomputed);
       });
     }
-    _loadDefaultIntensity();
   }
 
   @override
   void dispose() {
+    // 离开页面即停止后台整理，避免继续消耗额度。
+    _aiCancelRequested = true;
     _textController.dispose();
     super.dispose();
   }
@@ -124,22 +133,14 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
       final fragment = await db.fragmentsDao.byId(fragmentId);
       if (fragment == null || !mounted) return;
       if (_textController.text.isEmpty) {
-        setState(() => _textController.text = fragment.rawText);
+        setState(() {
+          _textController.text = fragment.rawText;
+          _prefilled = fragment.rawText;
+        });
       }
     } catch (_) {
       // 碎片不存在/库不可用时保持空输入。
     }
-  }
-
-  Future<void> _loadDefaultIntensity() async {
-    try {
-      final db = ref.read(kbDbProvider);
-      if (db == null) return;
-      final code = await db.appSettingsDao.get(AppSettingKeys.defaultIntensity);
-      if (code != null && mounted && _intensityCode == null) {
-        setState(() => _intensityCode = code);
-      }
-    } catch (_) {}
   }
 
   // ———— 步骤 2：AI 清洗+分类 ————
@@ -150,17 +151,15 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
     }
     setState(() {
       _aiRunning = true;
+      _aiCancelRequested = false;
       _aiError = null;
     });
     try {
       final task = ref.read(kbIngestTaskProvider);
-      final presets =
-          ref.read(intensityPresetsStreamProvider).value ??
-          const <IntensityPreset>[];
-      final preset = _currentPreset(presets);
       final outcome = await task.run(
         rawText: _textController.text,
-        intensity: preset,
+        intensity: ref.readIntensityParams(_intensityCode),
+        isCancelled: () => _aiCancelRequested,
       );
       if (!mounted) return;
       if (outcome.result != null) {
@@ -175,7 +174,7 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
       }
       setState(() {
         _aiRunning = false;
-        _aiError = outcome.error ?? '整理失败，请重试';
+        _aiError = outcome.cancelled ? null : outcome.error ?? '整理失败，请重试';
       });
     } catch (e) {
       if (!mounted) return;
@@ -184,18 +183,6 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
         _aiError = '整理失败：$e';
       });
     }
-  }
-
-  IntensityParams _currentPreset(List<IntensityPreset> presets) {
-    for (final preset in presets) {
-      if (preset.code == _intensityCode) {
-        return IntensityParams.fromPreset(preset);
-      }
-    }
-    for (final preset in presets) {
-      if (preset.code == 'standard') return IntensityParams.fromPreset(preset);
-    }
-    return const IntensityParams(code: 'standard');
   }
 
   Future<void> _applyResult(KbIngestResult result) async {
@@ -301,8 +288,7 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
       setState(() => _textController.text = text);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('读取文件失败：$e')));
+      showToast(context, '读取文件失败：$e');
     }
   }
 
@@ -313,7 +299,7 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
     if (draft.entryName.trim().isEmpty) issues.add('条目名称不能为空');
     final schema = schemaById(schemas, draft.schemaId);
     if (schema == null) {
-      issues.add('未知 Schema：${draft.schemaId}');
+      issues.add('资料模板不存在：${draft.schemaId}');
     } else {
       issues.addAll(schema.validateExtra(draft.extra));
     }
@@ -405,7 +391,7 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
       // 统一经全局 TaskRunner 处理（bridge 注册的 kb_embed 处理器），
       // 避免与 runner 的遗留任务恢复重复处理同一行。
       var vectorQueued = false;
-      var vectorNote = '未配置嵌入模型，跳过向量化（条目将标记「未向量化」）';
+      var vectorNote = '没有配置语义检索模型，这些资料先按关键词检索';
       try {
         final config = await ref.read(embeddingConfigProvider.future);
         if (!mounted) return;
@@ -427,7 +413,7 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
             }
           }
           vectorNote = failed == 0
-              ? '已向量化 ${report.entryIds.length} 条，可参与语义检索'
+              ? '${report.entryIds.length} 条都已支持语义检索'
               : '向量化 $failed 条失败（不影响入库），可稍后在条目页重试';
         }
       } catch (_) {
@@ -493,36 +479,61 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
     final schemas = schemasAsync.value ?? const <KbSchema>[];
     final categories =
         ref.watch(kbCategoriesStreamProvider).value ?? const <KbCategory>[];
-    final presets =
-        ref.watch(intensityPresetsStreamProvider).value ??
-        const <IntensityPreset>[];
     final aiAvailable = (ref.watch(kbAiAvailableProvider).value ?? false);
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('资料入库向导')),
-      body: Column(
-        children: [
-          _WizardStepper(current: _step),
-          const Divider(height: 1),
-          Expanded(child: _body(schemas, categories, presets, aiAvailable)),
-          const Divider(height: 1),
-          SafeArea(top: false, child: _bottomBar(quickIngest, schemas)),
-        ],
+    return UnsavedGuard(
+      isDirty: () => _hasUnsaved,
+      label: '入库资料',
+      child: Scaffold(
+        appBar: AppBar(title: const Text('资料入库向导')),
+        body: Column(
+          children: [
+            _WizardStepper(current: _step),
+            const Divider(height: 1),
+            Expanded(
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 860),
+                  child: _body(schemas, categories, aiAvailable),
+                ),
+              ),
+            ),
+            const Divider(height: 1),
+            SafeArea(
+              top: false,
+              child: Center(
+                heightFactor: 1,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 860),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: _bottomBar(quickIngest, schemas),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
+  /// 有没入库的草稿，或输入框里有自己写的内容。
+  bool get _hasUnsaved =>
+      !_done &&
+      (_drafts.isNotEmpty || _textController.text.trim() != _prefilled.trim());
+
   Widget _body(
     List<KbSchema> schemas,
     List<KbCategory> categories,
-    List<IntensityPreset> presets,
     bool aiAvailable,
   ) {
     switch (_step) {
       case _Step.input:
         return _inputBody();
       case _Step.ai:
-        return _aiBody(aiAvailable, presets);
+        return _aiBody(aiAvailable);
       case _Step.mapping:
         if (schemas.isEmpty) {
           return const Center(child: CircularProgressIndicator());
@@ -544,7 +555,7 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
           Text('第 1 步：输入资料', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 4),
           Text(
-            '粘贴文本，或导入一个 TXT/MD 文件。从灵感碎片转入时已自动预填。',
+            '粘贴文本，或导入一个 TXT / MD 文件。',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 12),
@@ -552,10 +563,7 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
             controller: _textController,
             maxLines: 14,
             minLines: 8,
-            decoration: const InputDecoration(
-              hintText: '把原始资料粘贴到这里……',
-              border: OutlineInputBorder(),
-            ),
+            decoration: const InputDecoration(hintText: '把原始资料粘贴到这里……'),
             onChanged: (_) => setState(() {}),
           ),
           const SizedBox(height: 12),
@@ -569,12 +577,6 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
                 icon: const Icon(Icons.upload_file_outlined),
                 label: const Text('导入 TXT / MD 文件'),
               ),
-              _IntensityDropdown(
-                presets:
-                    ref.watch(intensityPresetsStreamProvider).value ?? const [],
-                value: _intensityCode,
-                onChanged: (code) => setState(() => _intensityCode = code),
-              ),
             ],
           ),
         ],
@@ -582,82 +584,74 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
     );
   }
 
-  Widget _aiBody(bool aiAvailable, List<IntensityPreset> presets) {
+  Widget _aiBody(bool aiAvailable) {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            '第 2 步：AI 清洗 + 分类',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
+          Text('第 2 步：AI 整理', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 4),
           Text(
-            'AI 将去除冗余、拆分多主题、按分类树与 Schema 建议结构与字段；输出仍需在第 3 步确认与修改。',
+            'AI 会去掉冗余、把不同主题拆开，并建议分类和字段。结果在第 3 步由你确认。',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 12),
-          _IntensityDropdown(
-            presets: presets,
-            value: _intensityCode,
-            onChanged: (code) => setState(() => _intensityCode = code),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: IntensityDropdown(
+              value: _intensityCode,
+              enabled: !_aiRunning,
+              onChanged: (code) => setState(() => _intensityCode = code),
+            ),
           ),
           const SizedBox(height: 12),
           if (_aiRunning)
-            const Card(
-              child: Padding(
-                padding: EdgeInsets.all(16),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                    SizedBox(width: 12),
-                    Expanded(child: Text('正在清洗与分类，请稍候……')),
-                  ],
+            Row(
+              children: [
+                const SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
                 ),
-              ),
-            )
-          else ...[
-            if (_aiError != null)
-              Card(
-                color: Theme.of(context).colorScheme.errorContainer,
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(
-                        Icons.error_outline,
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(child: Text(_aiError!)),
-                    ],
+                const SizedBox(width: AppTheme.panelGap),
+                Expanded(
+                  child: Text(
+                    _aiCancelRequested ? '正在停止…' : '正在整理，长资料可能要一两分钟。',
                   ),
                 ),
-              ),
-            if (_drafts.isNotEmpty)
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.check_circle_outline),
-                  title: Text('已有 ${_drafts.length} 条待确认草稿'),
-                  subtitle: const Text('可直接进入第 3 步，或重新整理'),
+                OutlinedButton(
+                  onPressed: _aiCancelRequested
+                      ? null
+                      : () => setState(() => _aiCancelRequested = true),
+                  child: const Text('停止'),
                 ),
+              ],
+            )
+          else ...[
+            if (_aiError != null) NoticeBar(_aiError!, kind: NoticeKind.error),
+            if (_drafts.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: AppTheme.controlGap),
+                child: NoticeBar('已有 ${_drafts.length} 条整理好的草稿。重新整理会替换它们。'),
               ),
             const SizedBox(height: 8),
             Tooltip(
-              message: aiAvailable ? '使用已配置的模型清洗、拆分并建议分类' : '请先在设置中配置 API Key',
+              message: aiAvailable ? '使用已配置的模型整理、拆分并建议分类' : '请先在设置中配置 API Key',
               child: FilledButton.icon(
                 onPressed: aiAvailable && !_manualRunning ? _runAi : null,
                 icon: const Icon(Icons.auto_fix_high_outlined),
-                label: const Text('AI 清洗并分类'),
+                label: const Text('用 AI 整理'),
               ),
             ),
             const SizedBox(height: 8),
+            if (!aiAvailable) ...[
+              Text(
+                '还没有可用的模型，可以先手动整理。',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 8),
+            ],
             OutlinedButton.icon(
               onPressed: _manualRunning ? null : _manualDraft,
               icon: const Icon(Icons.edit_note_outlined),
@@ -675,13 +669,10 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Text(
-          '第 3 步：校验映射（可修改分类与字段）',
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
+        Text('第 3 步：核对内容', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 4),
         Text(
-          '分类路径不存在会自动逐级创建；带 * 为 Schema 必填字段。',
+          '没有的分类会自动创建；带 * 的是必填项。',
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 12),
@@ -775,10 +766,10 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(
+              Icon(
                 Icons.check_circle_outline,
-                size: 56,
-                color: Colors.green,
+                size: 48,
+                color: AppTheme.success(context),
               ),
               const SizedBox(height: 12),
               Text('入库完成', style: Theme.of(context).textTheme.titleLarge),
@@ -805,7 +796,9 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
                   Icon(
                     _vectorQueued ? Icons.check_circle : Icons.info_outline,
                     size: 16,
-                    color: _vectorQueued ? Colors.green : Colors.orange,
+                    color: _vectorQueued
+                        ? AppTheme.success(context)
+                        : Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                   const SizedBox(width: 6),
                   Flexible(
@@ -836,10 +829,10 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
           children: [
             Text('第 5 步：入库', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 12),
-            Text('将写入 $includedCount 条条目：自动创建分类、建立双向关联、同步全文索引。'),
+            Text('将写入 $includedCount 条资料，分类和关联会自动建好。'),
             const SizedBox(height: 6),
             Text(
-              '若已配置嵌入模型，入库后自动向量化入队；未匹配到的关联名将标记为「待创建」。',
+              '资料库里还没有的关联名称，会标成「待创建」。',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 20),
@@ -877,7 +870,7 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
           onPressed: _textController.text.trim().isEmpty
               ? null
               : () => setState(() => _step = _Step.ai),
-          child: const Text('下一步：AI 清洗'),
+          child: const Text('下一步：AI 整理'),
         );
         break;
       case _Step.ai:
@@ -951,7 +944,7 @@ class _WizardStepper extends StatelessWidget {
 
   final _Step current;
 
-  static const _labels = <String>['输入', 'AI 清洗', '校验映射', '预览确认', '入库'];
+  static const _labels = <String>['输入', 'AI 整理', '核对内容', '预览确认', '入库'];
 
   @override
   Widget build(BuildContext context) {
@@ -1000,44 +993,6 @@ class _WizardStepper extends StatelessWidget {
             ),
           ],
         ],
-      ),
-    );
-  }
-}
-
-/// 强度选择器（docs/02 A4：所有 AI 发起处均有强度选择器，默认取设置的全局默认）。
-class _IntensityDropdown extends StatelessWidget {
-  const _IntensityDropdown({
-    required this.presets,
-    required this.value,
-    required this.onChanged,
-  });
-
-  final List<IntensityPreset> presets;
-  final String? value;
-  final ValueChanged<String?> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    IntensityPreset? current;
-    for (final preset in presets) {
-      if (preset.code == value) current = preset;
-    }
-    return SizedBox(
-      width: 220,
-      child: DropdownButtonFormField<String>(
-        isExpanded: true,
-        initialValue: current?.code,
-        decoration: const InputDecoration(
-          labelText: '思考强度',
-          isDense: true,
-          border: OutlineInputBorder(),
-        ),
-        items: [
-          for (final preset in presets)
-            DropdownMenuItem(value: preset.code, child: Text(preset.name)),
-        ],
-        onChanged: onChanged,
       ),
     );
   }
@@ -1147,6 +1102,10 @@ class _DraftCardState extends ConsumerState<_DraftCard> {
   }
 
   Future<void> _pickCategory() async {
+    if (widget.categories.isEmpty) {
+      showToast(context, '还没有分类，直接输入名称就会自动创建');
+      return;
+    }
     final picked = await showModalBottomSheet<String>(
       context: context,
       builder: (sheetContext) => SafeArea(
@@ -1200,11 +1159,7 @@ class _DraftCardState extends ConsumerState<_DraftCard> {
             ),
             TextFormField(
               controller: _name,
-              decoration: const InputDecoration(
-                labelText: '条目名称 *',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: '条目名称 *'),
               onChanged: (v) => _update((d) => d.entryName = v),
             ),
             const SizedBox(height: 10),
@@ -1215,8 +1170,6 @@ class _DraftCardState extends ConsumerState<_DraftCard> {
                     controller: _category,
                     decoration: const InputDecoration(
                       labelText: '分类路径（不存在将自动创建）',
-                      isDense: true,
-                      border: OutlineInputBorder(),
                     ),
                     onChanged: (v) => _update((d) => d.categoryPath = v),
                   ),
@@ -1230,19 +1183,13 @@ class _DraftCardState extends ConsumerState<_DraftCard> {
             ),
             const SizedBox(height: 10),
             DropdownButtonFormField<String>(
+              style: Theme.of(context).textTheme.bodyMedium,
               isExpanded: true,
               initialValue: schema?.id,
-              decoration: const InputDecoration(
-                labelText: '适用 Schema',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: '资料模板'),
               items: [
                 for (final s in widget.schemas)
-                  DropdownMenuItem(
-                    value: s.id,
-                    child: Text('${s.name}（${s.id}）'),
-                  ),
+                  DropdownMenuItem(value: s.id, child: Text(s.name)),
               ],
               onChanged: (v) {
                 if (v != null) _update((d) => d.schemaId = v);
@@ -1252,11 +1199,7 @@ class _DraftCardState extends ConsumerState<_DraftCard> {
             TextFormField(
               controller: _summary,
               maxLines: 2,
-              decoration: const InputDecoration(
-                labelText: '概述',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: '概述'),
               onChanged: (v) => _update((d) => d.summary = v),
             ),
             const SizedBox(height: 10),
@@ -1266,39 +1209,26 @@ class _DraftCardState extends ConsumerState<_DraftCard> {
               decoration: const InputDecoration(
                 labelText: '正文（Markdown）',
                 alignLabelWithHint: true,
-                isDense: true,
-                border: OutlineInputBorder(),
               ),
               onChanged: (v) => _update((d) => d.contentMd = v),
             ),
             const SizedBox(height: 10),
             TextFormField(
               controller: _tags,
-              decoration: const InputDecoration(
-                labelText: '标签（中文逗号分隔）',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: '标签（用逗号隔开）'),
               onChanged: (v) => _update((d) => d.tags = splitNames(v)),
             ),
             const SizedBox(height: 10),
             TextFormField(
               controller: _related,
-              decoration: const InputDecoration(
-                labelText: '关联条目（名称，逗号分隔；未匹配的入库后显示为待创建）',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: '关联条目（填名称，用逗号隔开）'),
               onChanged: (v) => _update((d) => d.related = splitNames(v)),
             ),
             const SizedBox(height: 10),
             DropdownButtonFormField<Credibility?>(
+              style: Theme.of(context).textTheme.bodyMedium,
               initialValue: draft.credibility,
-              decoration: const InputDecoration(
-                labelText: '可信度',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: '可信度'),
               items: const [
                 DropdownMenuItem<Credibility?>(value: null, child: Text('未标注')),
                 DropdownMenuItem<Credibility?>(
@@ -1387,10 +1317,7 @@ class _PreviewDraftEditorState extends State<_PreviewDraftEditor> {
             TextField(
               controller: _summary,
               maxLines: 2,
-              decoration: const InputDecoration(
-                labelText: '概述',
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: '概述'),
             ),
             const SizedBox(height: 10),
             TextField(
@@ -1399,7 +1326,6 @@ class _PreviewDraftEditorState extends State<_PreviewDraftEditor> {
               decoration: const InputDecoration(
                 labelText: '正文（Markdown）',
                 alignLabelWithHint: true,
-                border: OutlineInputBorder(),
               ),
             ),
           ],
@@ -1455,28 +1381,16 @@ class _PreviewCard extends StatelessWidget {
                 ),
               ],
             ),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  InputChip(
-                    label: Text(draft.categoryPath),
-                    visualDensity: VisualDensity.compact,
-                    onPressed: null,
-                  ),
-                  CredibilityBadge(credibility: draft.credibility),
-                  for (final tag in draft.tags)
-                    InputChip(
-                      label: Text(tag),
-                      visualDensity: VisualDensity.compact,
-                      onPressed: null,
-                    ),
-                ],
-              ),
+            Text(
+              draft.credibility == null
+                  ? draft.categoryPath
+                  : '${draft.categoryPath} · ${credibilityLabel(draft.credibility)}',
+              style: theme.textTheme.bodySmall,
             ),
+            if (draft.tags.isNotEmpty) ...[
+              const SizedBox(height: AppTheme.controlGap),
+              TagChipList(tags: draft.tags),
+            ],
             if (draft.summary.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 6),

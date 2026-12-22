@@ -95,7 +95,7 @@ void main() {
 
   Future<void> showVector(WidgetTester tester) async {
     await tester.scrollUntilVisible(
-      find.text('语义向量'),
+      find.text('语义检索'),
       250,
       scrollable: find.byType(Scrollable).first,
     );
@@ -157,13 +157,13 @@ void main() {
     final gateway = FakeKbAiGateway([]);
     await pump(tester, gateway: gateway);
     await showVector(tester);
-    expect(find.text('立即向量化'), findsOneWidget);
-    await tester.ensureVisible(find.text('立即向量化'));
-    await tester.tap(find.text('立即向量化'));
+    expect(find.text('加入语义检索'), findsOneWidget);
+    await tester.ensureVisible(find.text('加入语义检索'));
+    await tester.tap(find.text('加入语义检索'));
     await tester.pumpAndSettle();
     expect(gateway.embedCalls, 1);
     expect((await db.embeddingsDao.byEntry(id))?.model, 'current');
-    expect(find.text('已向量化，可参与语义检索'), findsOneWidget);
+    expect(find.text('可以按意思搜到这条资料'), findsOneWidget);
   });
 
   testWidgets('保存失败保留编辑内容并恢复操作，数据库不被修改', (tester) async {
@@ -219,8 +219,8 @@ void main() {
     );
     await pump(tester, chatReady: true);
     await showVector(tester);
-    expect(find.text('已向量化，可参与语义检索'), findsNothing);
-    expect(find.text('立即向量化'), findsOneWidget);
+    expect(find.text('可以按意思搜到这条资料'), findsNothing);
+    expect(find.text('加入语义检索'), findsOneWidget);
   });
 
   testWidgets('向量生成期间禁止重复入队并展示处理中状态，窄屏无溢出', (tester) async {
@@ -232,11 +232,11 @@ void main() {
       size: const Size(320, 568),
     );
     await showVector(tester);
-    await tester.ensureVisible(find.text('立即向量化'));
-    await tester.tap(find.text('立即向量化'));
+    await tester.ensureVisible(find.text('加入语义检索'));
+    await tester.tap(find.text('加入语义检索'));
     await tester.pump(const Duration(milliseconds: 150));
     final button = tester.widget<TextButton>(
-      find.widgetWithText(TextButton, '正在向量化'),
+      find.widgetWithText(TextButton, '正在处理…'),
     );
     expect(button.onPressed, isNull);
     expect(gateway.embedCalls, 1);
@@ -255,7 +255,7 @@ void main() {
     );
     await pump(tester, chatReady: true);
     await showVector(tester);
-    expect(find.text('已向量化，可参与语义检索'), findsOneWidget);
+    expect(find.text('可以按意思搜到这条资料'), findsOneWidget);
     final entry = await db.kbEntriesDao.byId(id);
     await KbEntryService(db).updateEntry(
       entry!.copyWith(contentMd: '修改后的正文', updatedAt: DateTime.now()),
@@ -263,8 +263,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(await db.embeddingsDao.byEntry(id), isNull);
-    expect(find.text('已向量化，可参与语义检索'), findsNothing);
-    expect(find.text('立即向量化'), findsOneWidget);
+    expect(find.text('可以按意思搜到这条资料'), findsNothing);
+    expect(find.text('加入语义检索'), findsOneWidget);
   });
 
   testWidgets('嵌入配置读取失败显示重试，恢复后可继续补向量', (tester) async {
@@ -281,12 +281,12 @@ void main() {
       },
     );
     await showVector(tester);
-    expect(find.text('嵌入模型配置加载失败'), findsOneWidget);
+    expect(find.text('设置读取失败'), findsOneWidget);
     failed = false;
-    await tester.ensureVisible(find.text('重试配置'));
-    await tester.tap(find.text('重试配置'));
+    await tester.ensureVisible(find.text('重试'));
+    await tester.tap(find.text('重试'));
     await tester.pumpAndSettle();
-    expect(find.text('立即向量化'), findsOneWidget);
+    expect(find.text('加入语义检索'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

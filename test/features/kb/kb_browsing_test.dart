@@ -70,8 +70,8 @@ void main() {
     await tester.enterText(find.byType(TextField), '正道');
     await tester.pumpAndSettle();
     expect(names(tester), ['A宗门']);
-    expect(find.text('全部资料 · 1 / 3 条'), findsOneWidget);
-    expect(find.text('#正道'), findsOneWidget);
+    expect(find.text('全部资料：1 / 3 条'), findsOneWidget);
+    expect(find.textContaining('#正道'), findsOneWidget);
     await tester.tap(find.byTooltip('清除关键词'));
     await tester.pumpAndSettle();
     expect(names(tester), hasLength(3));
@@ -85,17 +85,15 @@ void main() {
     await pump(tester);
     await tester.tap(find.text('世界').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('全部世界'));
-    await tester.pumpAndSettle();
     expect(names(tester), ['A宗门', 'B人物']);
-    expect(find.text('世界 · 2 / 3 条'), findsOneWidget);
+    expect(find.text('世界：2 / 3 条'), findsOneWidget);
     await tester.enterText(find.byType(TextField), '不存在');
     await tester.pumpAndSettle();
     expect(find.text('没有符合条件的条目'), findsOneWidget);
     await tester.tap(find.widgetWithText(TextButton, '清除筛选').first);
     await tester.pumpAndSettle();
     expect(names(tester), hasLength(3));
-    expect(find.text('全部资料 · 3 条收藏'), findsOneWidget);
+    expect(find.text('共 3 条'), findsOneWidget);
   });
 
   testWidgets('仅嵌入模型配置也能语义召回无关键词命中的条目', (tester) async {

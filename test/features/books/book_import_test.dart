@@ -1,9 +1,11 @@
 // 书籍导入单测：章节切分、HTML 提取、URL 安全校验（拒绝本机/私网/非 http(s)）、
 // 重定向跟随（301/302 手动处理、相对 Location、私网目标拒绝、次数上限）。
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:creative_kb/features/books/services/book_import_service.dart';
 import 'package:dio/dio.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// 按 URL 返回固定响应的假适配器（不经网络）。
@@ -28,6 +30,33 @@ class _CannedAdapter implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
+final class _MemoryFile extends PlatformFile {
+  _MemoryFile(this.name, this.content);
+
+  @override
+  final String name;
+  final List<int> content;
+
+  @override
+  Uri get uri => Uri.dataFromBytes(content);
+
+  @override
+  Never get xFile => throw UnimplementedError();
+
+  @override
+  int lengthSync() => content.length;
+
+  @override
+  Future<int> length() async => content.length;
+
+  @override
+  Future<Uint8List> readAsBytes() async => Uint8List.fromList(content);
+
+  @override
+  Stream<Uint8List> readAsByteStream() =>
+      Stream.value(Uint8List.fromList(content));
+}
+
 BookImportService _service(_CannedAdapter adapter) => BookImportService(
   dio: Dio(BaseOptions(validateStatus: (c) => c != null && c < 400))
     ..httpClientAdapter = adapter,
@@ -38,6 +67,15 @@ const _okHtml =
     '<body><article><p>重定向后的正文</p></article></body></html>';
 
 void main() {
+  test('批量导入：坏文件单独跳过并说明原因，其余照常导入', () async {
+    final result = await BookImportService().importFiles([
+      _MemoryFile('空.txt', const []),
+      _MemoryFile('好书.txt', utf8.encode('第一章 起\n正文')),
+    ]);
+    expect(result.books.single.title, '好书');
+    expect(result.skipped.single, '空.txt（没有文字内容）');
+  });
+
   test('章节切分：中文「第X章」标题', () {
     const text = '第一章 开始\n这里是第一章内容。\n\n第二章 转折\n第二章内容。';
     final chapters = BookImportService.splitChapters(text);

@@ -1,17 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/db/app_setting_keys.dart';
-import '../../../core/db/database_provider.dart';
 import '../../../core/db/tables.dart';
 import '../../../core/router.dart';
 import '../../../shared/empty_state.dart';
+import '../../../shared/formats.dart';
+import '../../../shared/intensity_picker.dart';
+import '../../../shared/page_parts.dart';
+import '../../../shared/theme.dart';
 import '../models/prompt_models.dart';
 import '../providers/prompts_providers.dart';
 import '../services/prompt_ai_contracts.dart';
-import '../widgets/intensity_selector.dart';
 
-/// 从灵感碎片生成提示词：多选碎片 → 选类型与强度 → AI 一次生成
+/// 从灵感生成提示词：多选碎片 → 选类型与强度 → AI 一次生成
 /// 精简/详细/创意 3 个版本 → 三卡对比选择保存（docs/02 模块C）。
 class PromptGeneratePage extends ConsumerStatefulWidget {
   const PromptGeneratePage({super.key, this.preselectedFragmentIds});
@@ -60,7 +61,6 @@ class _PromptGeneratePageState extends ConsumerState<PromptGeneratePage> {
     super.initState();
     final preselected = widget.preselectedFragmentIds;
     if (preselected != null) _selectedIds.addAll(preselected);
-    _loadDefaultIntensity();
   }
 
   @override
@@ -68,14 +68,6 @@ class _PromptGeneratePageState extends ConsumerState<PromptGeneratePage> {
     _titleController.dispose();
     _categoryController.dispose();
     super.dispose();
-  }
-
-  Future<void> _loadDefaultIntensity() async {
-    final db = ref.read(appDatabaseProvider);
-    final code = await db.appSettingsDao.get(AppSettingKeys.defaultIntensity);
-    if (mounted && _intensityCode == null && code != null) {
-      setState(() => _intensityCode = code);
-    }
   }
 
   Future<void> _generate() async {
@@ -86,7 +78,7 @@ class _PromptGeneratePageState extends ConsumerState<PromptGeneratePage> {
         .where((fragment) => _selectedIds.contains(fragment.id))
         .toList();
     if (fragments.isEmpty) {
-      messenger.showSnackBar(const SnackBar(content: Text('请先选择至少一条灵感碎片')));
+      messenger.showSnackBar(const SnackBar(content: Text('请先选择至少一条灵感')));
       return;
     }
     setState(() {
@@ -101,7 +93,7 @@ class _PromptGeneratePageState extends ConsumerState<PromptGeneratePage> {
           .generateStyleVersions(
             type: _type,
             fragments: fragments,
-            intensityCode: _intensityCode ?? 'standard',
+            intensityCode: ref.readIntensityCode(_intensityCode),
           );
       if (!mounted) return;
       setState(() {
@@ -160,29 +152,27 @@ class _PromptGeneratePageState extends ConsumerState<PromptGeneratePage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final fragmentsAsync = ref.watch(promptSourceFragmentsProvider);
-    final presets = ref.watch(intensityPresetsProvider).value ?? const [];
     final aiReady = ref.watch(promptAiReadyProvider).value ?? false;
     final drafts = _drafts;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('从碎片生成提示词')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+      appBar: AppBar(title: const Text('从灵感生成提示词')),
+      body: PageBody(
         children: [
           Text(
-            '选择灵感碎片（已选 ${_selectedIds.length} 条）',
+            '选择灵感（已选 ${_selectedIds.length} 条）',
             style: theme.textTheme.titleSmall,
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: AppTheme.controlGap),
           fragmentsAsync.when(
             loading: () => const Center(child: CircularProgressIndicator()),
-            error: (error, _) => Text('碎片加载失败：$error'),
+            error: (error, _) => Text('灵感加载失败：$error'),
             data: (fragments) {
               if (fragments.isEmpty) {
                 return const EmptyState(
                   icon: Icons.lightbulb_outline,
-                  title: '暂无灵感碎片',
-                  hint: '先到「灵感」页录入碎片，再回来生成提示词。',
+                  title: '暂无灵感',
+                  hint: '先到「灵感」页记几条灵感，再回来生成提示词。',
                 );
               }
               return Column(
@@ -192,7 +182,9 @@ class _PromptGeneratePageState extends ConsumerState<PromptGeneratePage> {
                       dense: true,
                       value: _selectedIds.contains(fragment.id),
                       title: Text(
-                        fragment.title.isEmpty ? '未命名碎片' : fragment.title,
+                        fragment.title.isEmpty
+                            ? firstLine(fragment.rawText, fallback: '未命名灵感')
+                            : fragment.title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -213,10 +205,11 @@ class _PromptGeneratePageState extends ConsumerState<PromptGeneratePage> {
               );
             },
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: AppTheme.inset),
           Text('提示词类型', style: theme.textTheme.titleSmall),
-          const SizedBox(height: 8),
+          const SizedBox(height: AppTheme.controlGap),
           SegmentedButton<PromptType>(
+            showSelectedIcon: false,
             segments: [
               for (final type in PromptType.values)
                 ButtonSegment(value: type, label: Text(type.label)),
@@ -225,17 +218,18 @@ class _PromptGeneratePageState extends ConsumerState<PromptGeneratePage> {
             onSelectionChanged: (selection) =>
                 setState(() => _type = selection.first),
           ),
-          const SizedBox(height: 16),
-          Text('思考强度', style: theme.textTheme.titleSmall),
-          const SizedBox(height: 8),
-          IntensitySelector(
-            presets: presets,
-            selectedCode: _intensityCode,
-            onChanged: (code) => setState(() => _intensityCode = code),
+          const SizedBox(height: AppTheme.inset),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: IntensityDropdown(
+              value: _intensityCode,
+              enabled: !_busy,
+              onChanged: (code) => setState(() => _intensityCode = code),
+            ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: AppTheme.inset),
           Tooltip(
-            message: aiReady ? '' : '请先在设置中配置 API Key',
+            message: aiReady ? '' : '先到「设置 → 模型厂商」填写 API Key',
             child: FilledButton.icon(
               onPressed: (_busy || _selectedIds.isEmpty || !aiReady)
                   ? null
@@ -245,9 +239,9 @@ class _PromptGeneratePageState extends ConsumerState<PromptGeneratePage> {
             ),
           ),
           if (!aiReady) ...[
-            const SizedBox(height: 4),
+            const SizedBox(height: AppTheme.smallGap),
             Text(
-              '请先在设置中配置 API Key',
+              '先到「设置 → 模型厂商」填写 API Key',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -259,46 +253,30 @@ class _PromptGeneratePageState extends ConsumerState<PromptGeneratePage> {
               child: LinearProgressIndicator(),
             ),
           if (_error != null) ...[
-            const SizedBox(height: 12),
-            Card(
-              margin: EdgeInsets.zero,
-              color: theme.colorScheme.errorContainer,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(
-                  _error!,
-                  style: TextStyle(color: theme.colorScheme.onErrorContainer),
-                ),
-              ),
-            ),
+            const SizedBox(height: AppTheme.panelGap),
+            NoticeBar(_error!, kind: NoticeKind.error),
           ],
           if (drafts != null && _selectedDraft >= 0) ...[
-            const SizedBox(height: 16),
+            const SizedBox(height: AppTheme.inset),
             Text('选择一个版本保存', style: theme.textTheme.titleSmall),
-            const SizedBox(height: 8),
+            const SizedBox(height: AppTheme.controlGap),
             for (var i = 0; i < drafts.length; i++)
               _DraftCard(
                 draft: drafts[i],
                 selected: i == _selectedDraft,
                 onTap: () => setState(() => _selectedDraft = i),
               ),
-            const SizedBox(height: 16),
+            const SizedBox(height: AppTheme.inset),
             TextField(
               controller: _titleController,
-              decoration: const InputDecoration(
-                labelText: '标题',
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: '标题'),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: AppTheme.controlGap),
             TextField(
               controller: _categoryController,
-              decoration: const InputDecoration(
-                labelText: '分类（可选）',
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: '分类（可选）'),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: AppTheme.panelGap),
             FilledButton.icon(
               onPressed: _save,
               icon: const Icon(Icons.save_outlined),
@@ -331,7 +309,7 @@ class _DraftCard extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: AppTheme.compactPagePadding,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -354,7 +332,7 @@ class _DraftCard extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: AppTheme.controlGap),
               SelectableText(
                 draft.body,
                 maxLines: 8,

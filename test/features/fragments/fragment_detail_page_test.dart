@@ -162,7 +162,7 @@ void main() {
     expect((pushed.last.arguments as Map)[RouteArgs.fragmentId], fragmentId);
   });
 
-  testWidgets('重新优化：选择新强度后重跑并更新内容', (tester) async {
+  testWidgets('重新整理：选择新强度后重跑并更新内容', (tester) async {
     await seedModel();
     await db.intensityPresetsDao.insertIfAbsent(
       code: 'fast',
@@ -174,9 +174,9 @@ void main() {
     final invoker = _ScriptedInvoker([singleItemAiJson]);
     await pumpDetail(tester, fragmentId: fragmentId, invoker: invoker);
 
-    await tester.tap(find.text('重新优化'));
+    await tester.tap(find.text('重新整理'));
     await tester.pumpAndSettle();
-    expect(find.text('选择强度重新优化'), findsOneWidget);
+    expect(find.text('选择强度重新整理'), findsOneWidget);
 
     await tester.tap(find.text('极速'));
     await tester.pumpAndSettle();
@@ -208,7 +208,7 @@ void main() {
 
     await pumpDetail(tester, fragmentId: fragmentId);
 
-    await tester.tap(find.text('删除'));
+    await tester.tap(find.byTooltip('删除灵感'));
     await tester.pumpAndSettle();
     expect(find.text('删除这条灵感？'), findsOneWidget);
 

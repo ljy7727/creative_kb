@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/dialogs.dart';
 import '../../../shared/theme.dart';
 import '../../../shared/workspace_frame.dart';
 import '../providers/passwords_providers.dart';
@@ -82,24 +83,12 @@ class _PasswordDetailViewState extends ConsumerState<PasswordDetailView> {
   Future<void> _delete() async {
     final entry = _entry;
     if (entry == null) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('删除条目？'),
-        content: const Text('删除后无法恢复。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+    final confirmed = await confirmDanger(
+      context,
+      title: '删除这条密码？',
+      message: '删除后无法恢复。',
     );
-    if (confirmed != true) return;
+    if (!confirmed) return;
     await ref.read(passwordServiceProvider).delete(entry.id);
     if (!mounted) return;
     if (widget.onClose != null) {

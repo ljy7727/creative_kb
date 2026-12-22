@@ -1,4 +1,4 @@
-import 'dart:convert';
+import '../../../core/llm/json_extract.dart';
 
 /// 入库任务（docs/02 D2）AI 输出契约的数据模型与解析校验。
 /// 契约：`{"cleaned":str,"proposedCategory":str,"proposedSchemaId":str,
@@ -76,12 +76,11 @@ abstract final class KbIngestParser {
   /// 任何问题抛 [KbIngestValidationException]。
   static KbIngestResult parse(String raw) {
     final issues = <String>[];
-    Object? decoded;
-    try {
-      decoded = _decodeJson(raw);
-    } on FormatException {
-      throw const KbIngestValidationException(['输出不是合法 JSON']);
+    final extraction = extractJson(raw);
+    if (!extraction.ok) {
+      throw KbIngestValidationException(['输出不是合法 JSON：${extraction.error}']);
     }
+    final decoded = extraction.value;
     if (decoded is! Map<String, dynamic>) {
       throw const KbIngestValidationException(['顶层必须是 JSON 对象']);
     }
@@ -160,23 +159,6 @@ abstract final class KbIngestParser {
       proposedSchemaId: proposedSchemaId,
       entries: entries,
     );
-  }
-
-  /// 剥离 ```json 围栏；失败时兜底截取首个 { 到最后一个 } 再试。
-  static Object? _decodeJson(String raw) {
-    var text = raw.trim();
-    final fence = RegExp(r'^```[a-zA-Z]*\s*([\s\S]*?)\s*```$').firstMatch(text);
-    if (fence != null) text = fence.group(1)!.trim();
-    try {
-      return jsonDecode(text);
-    } on FormatException {
-      final start = text.indexOf('{');
-      final end = text.lastIndexOf('}');
-      if (start >= 0 && end > start) {
-        return jsonDecode(text.substring(start, end + 1));
-      }
-      rethrow;
-    }
   }
 
   static String? _asString(Object? value) => value is String ? value : null;

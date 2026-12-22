@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/db/database.dart';
+import '../../../shared/dialogs.dart';
+import '../../../shared/page_parts.dart';
 import '../../../shared/theme.dart';
 import '../providers/books_providers.dart';
 
@@ -67,11 +69,7 @@ class _BookEditPageState extends ConsumerState<BookEditPage> {
     }
   }
 
-  void _toast(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
+  void _toast(String message) => showToast(context, message);
 
   @override
   Widget build(BuildContext context) {
@@ -88,31 +86,19 @@ class _BookEditPageState extends ConsumerState<BookEditPage> {
           ),
         ],
       ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 700),
-          child: ListView(
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: AppTheme.scrollPadding(context),
-            children: [
-              TextField(
-                controller: _titleController,
-                decoration: const InputDecoration(
-                  labelText: '书名',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: AppTheme.panelGap),
-              TextField(
-                controller: _authorController,
-                decoration: const InputDecoration(
-                  labelText: '作者（可空）',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ],
+      body: PageBody(
+        maxWidth: 640,
+        children: [
+          TextField(
+            controller: _titleController,
+            decoration: const InputDecoration(labelText: '书名'),
           ),
-        ),
+          const SizedBox(height: AppTheme.panelGap),
+          TextField(
+            controller: _authorController,
+            decoration: const InputDecoration(labelText: '作者（可空）'),
+          ),
+        ],
       ),
     );
   }

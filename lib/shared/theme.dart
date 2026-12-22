@@ -24,12 +24,15 @@ abstract final class AppTheme {
     readerGap,
   );
   static const actionPadding = EdgeInsets.only(right: panelGap, left: smallGap);
+
+  /// 触屏布局的最小点按高度；桌面布局用鼠标，控件收紧到 [denseTarget]。
   static const touchTarget = 44.0;
+  static const denseTarget = 36.0;
   static const radiusChart = 4.0;
-  static const radiusSmall = 8.0;
-  static const radiusControl = 10.0;
-  static const radiusMedium = 14.0;
-  static const radiusLarge = 16.0;
+  static const radiusSmall = 6.0;
+  static const radiusControl = 8.0;
+  static const radiusMedium = 12.0;
+  static const radiusLarge = 14.0;
   static const radiusPill = 999.0;
   static const pagePadding = EdgeInsets.all(sectionGap);
   static const compactPagePadding = EdgeInsets.all(panelGap);
@@ -55,6 +58,10 @@ abstract final class AppTheme {
     sectionGap,
     sectionGap,
   );
+
+  /// 弹窗与表单的统一宽度。
+  static const formWidth = 760.0;
+
   static const navigationIndicatorPadding = EdgeInsets.symmetric(
     horizontal: panelGap,
     vertical: smallGap,
@@ -101,10 +108,12 @@ abstract final class AppTheme {
     bottom: gutter + MediaQuery.viewInsetsOf(context).bottom,
   );
 
-  static ThemeData light() => _build(Brightness.light);
-  static ThemeData dark() => _build(Brightness.dark);
+  static ThemeData light({bool dense = false}) =>
+      _build(Brightness.light, dense);
+  static ThemeData dark({bool dense = false}) => _build(Brightness.dark, dense);
 
-  static ThemeData _build(Brightness brightness) {
+  static ThemeData _build(Brightness brightness, bool dense) {
+    final target = dense ? denseTarget : touchTarget;
     final isDark = brightness == Brightness.dark;
     final scheme = ColorScheme.fromSeed(seedColor: seed, brightness: brightness)
         .copyWith(
@@ -112,83 +121,90 @@ abstract final class AppTheme {
           onPrimary: isDark ? const Color(0xFF063F3A) : Colors.white,
           primaryContainer: isDark
               ? const Color(0xFF0C4A43)
-              : const Color(0xFFCFF4ED),
+              : const Color(0xFFDDF0EB),
           onPrimaryContainer: isDark
               ? const Color(0xFFB6F2E8)
-              : const Color(0xFF063F3A),
+              : const Color(0xFF0B4A44),
           secondaryContainer: isDark
               ? const Color(0xFF0C4A43)
-              : const Color(0xFFCFF4ED),
+              : const Color(0xFFDDF0EB),
           onSecondaryContainer: isDark
               ? const Color(0xFFB6F2E8)
-              : const Color(0xFF063F3A),
-          surface: isDark ? const Color(0xFF172321) : const Color(0xFFFFFDF8),
+              : const Color(0xFF0B4A44),
+          surface: isDark ? const Color(0xFF172321) : const Color(0xFFFFFEFC),
           surfaceContainerLowest: isDark
               ? const Color(0xFF111817)
-              : const Color(0xFFF7F5EF),
+              : const Color(0xFFF6F5F1),
           surfaceContainerLow: isDark ? const Color(0xFF1D2B28) : Colors.white,
           surfaceContainer: isDark
               ? const Color(0xFF223531)
-              : const Color(0xFFE9ECE7),
-          onSurface: isDark ? const Color(0xFFF3F7F4) : const Color(0xFF1A2422),
+              : const Color(0xFFEEEDE7),
+          onSurface: isDark ? const Color(0xFFF3F7F4) : const Color(0xFF1F2624),
           onSurfaceVariant: isDark
               ? const Color(0xFFC1D0C9)
-              : const Color(0xFF465450),
+              : const Color(0xFF4F5B57),
           outlineVariant: isDark
-              ? const Color(0xFF31463F)
-              : const Color(0xFFD1DBD5),
-          outline: isDark ? const Color(0xFF617A71) : const Color(0xFF7D8F88),
+              ? const Color(0xFF2B3D38)
+              : const Color(0xFFE1E1DA),
+          outline: isDark ? const Color(0xFF4A6058) : const Color(0xFFB3BAB4),
           error: isDark ? const Color(0xFFFFB4AB) : const Color(0xFFB3261E),
         );
     final base = ThemeData(
       colorScheme: scheme,
       useMaterial3: true,
+      materialTapTargetSize: dense
+          ? MaterialTapTargetSize.shrinkWrap
+          : MaterialTapTargetSize.padded,
       fontFamily: 'Microsoft YaHei',
       fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif'],
     );
     final text = base.textTheme;
     final textTheme = text.copyWith(
       headlineSmall: text.headlineSmall?.copyWith(
-        fontSize: 24,
-        height: 32 / 24,
-        fontWeight: FontWeight.w700,
-      ),
-      titleLarge: text.titleLarge?.copyWith(
         fontSize: 22,
         height: 30 / 22,
         fontWeight: FontWeight.w700,
       ),
+      titleLarge: text.titleLarge?.copyWith(
+        fontSize: 20,
+        height: 28 / 20,
+        fontWeight: FontWeight.w700,
+      ),
       titleMedium: text.titleMedium?.copyWith(
-        fontSize: 18,
-        height: 26 / 18,
+        fontSize: 16,
+        height: 24 / 16,
         fontWeight: FontWeight.w700,
       ),
       titleSmall: text.titleSmall?.copyWith(
-        fontSize: 16,
-        height: 24 / 16,
-        fontWeight: FontWeight.w600,
+        fontSize: 14,
+        height: 22 / 14,
+        fontWeight: FontWeight.w700,
       ),
+      bodyLarge: text.bodyLarge?.copyWith(fontSize: 15, height: 26 / 15),
       bodyMedium: text.bodyMedium?.copyWith(fontSize: 14, height: 22 / 14),
       bodySmall: text.bodySmall?.copyWith(
-        fontSize: 12,
-        height: 18 / 12,
+        fontSize: 12.5,
+        height: 19 / 12.5,
         color: isDark ? textTertiaryDark : textTertiaryLight,
       ),
       labelSmall: text.labelSmall?.copyWith(
-        fontSize: 11,
-        height: 16 / 11,
-        fontWeight: FontWeight.w500,
+        fontSize: 12,
+        height: 17 / 12,
+        fontWeight: FontWeight.w400,
+        letterSpacing: 0,
         color: isDark ? textTertiaryDark : textTertiaryLight,
       ),
       labelMedium: text.labelMedium?.copyWith(
-        fontSize: 12,
-        height: 16 / 12,
-        fontWeight: FontWeight.w600,
+        fontSize: 12.5,
+        height: 18 / 12.5,
+        fontWeight: FontWeight.w400,
+        letterSpacing: 0,
       ),
       labelLarge: text.labelLarge?.copyWith(
-        fontSize: 12,
-        height: 16 / 12,
-        fontWeight: FontWeight.w600,
+        fontSize: 14,
+        height: 20 / 14,
+        fontWeight: FontWeight.w400,
+        letterSpacing: 0,
       ),
     );
 
@@ -200,7 +216,11 @@ abstract final class AppTheme {
     return base.copyWith(
       textTheme: textTheme,
       cardColor: scheme.surface,
-      popupMenuTheme: PopupMenuThemeData(color: scheme.surfaceContainerLow),
+      popupMenuTheme: PopupMenuThemeData(
+        color: scheme.surfaceContainerLow,
+        textStyle: textTheme.bodyMedium?.copyWith(color: scheme.onSurface),
+        shape: const RoundedRectangleBorder(borderRadius: controlCorners),
+      ),
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: scheme.surfaceContainerLow,
       ),
@@ -227,17 +247,21 @@ abstract final class AppTheme {
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
         centerTitle: false,
-        titleTextStyle: textTheme.titleLarge?.copyWith(color: scheme.onSurface),
+        toolbarHeight: dense ? 52 : 56,
+        titleTextStyle: textTheme.titleMedium?.copyWith(
+          color: scheme.onSurface,
+        ),
       ),
       listTileTheme: ListTileThemeData(
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: sectionGap,
-          vertical: smallGap,
-        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: panelGap),
+        minVerticalPadding: dense ? 6 : 10,
+        minTileHeight: dense ? 36 : 48,
+        horizontalTitleGap: 10,
+        minLeadingWidth: 20,
         iconColor: scheme.onSurfaceVariant,
         selectedTileColor: scheme.primaryContainer,
         selectedColor: scheme.onPrimaryContainer,
-        titleTextStyle: textTheme.titleSmall?.copyWith(color: scheme.onSurface),
+        titleTextStyle: textTheme.bodyMedium?.copyWith(color: scheme.onSurface),
         subtitleTextStyle: textTheme.bodySmall?.copyWith(
           color: scheme.onSurfaceVariant,
         ),
@@ -247,14 +271,24 @@ abstract final class AppTheme {
         filled: true,
         fillColor: scheme.surface,
         isDense: true,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 14,
-          vertical: 12,
+        contentPadding: EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: dense ? 9 : 12,
+        ),
+        prefixIconColor: scheme.onSurfaceVariant,
+        suffixIconColor: scheme.onSurfaceVariant,
+        prefixIconConstraints: BoxConstraints(
+          minWidth: 38,
+          minHeight: dense ? 34 : 40,
+        ),
+        suffixIconConstraints: BoxConstraints(
+          minWidth: 38,
+          minHeight: dense ? 34 : 40,
         ),
         border: inputBorder,
         enabledBorder: inputBorder,
         focusedBorder: inputBorder.copyWith(
-          borderSide: BorderSide(color: scheme.primary, width: 2),
+          borderSide: BorderSide(color: scheme.primary, width: 1.5),
         ),
         hintStyle: textTheme.bodyMedium?.copyWith(
           color: isDark ? textTertiaryDark : textTertiaryLight,
@@ -265,16 +299,20 @@ abstract final class AppTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          minimumSize: const Size(touchTarget, touchTarget),
-          padding: const EdgeInsets.symmetric(horizontal: panelGap),
+          minimumSize: Size(target, target),
+          iconSize: 18,
+          tapTargetSize: dense ? MaterialTapTargetSize.shrinkWrap : null,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
           shape: const RoundedRectangleBorder(borderRadius: controlCorners),
           textStyle: textTheme.labelLarge,
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          minimumSize: const Size(touchTarget, touchTarget),
-          padding: const EdgeInsets.symmetric(horizontal: panelGap),
+          minimumSize: Size(target, target),
+          iconSize: 18,
+          tapTargetSize: dense ? MaterialTapTargetSize.shrinkWrap : null,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
           shape: const RoundedRectangleBorder(borderRadius: controlCorners),
           side: BorderSide(color: scheme.outline),
           textStyle: textTheme.labelLarge,
@@ -282,32 +320,51 @@ abstract final class AppTheme {
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          minimumSize: const Size(touchTarget, touchTarget),
-          padding: const EdgeInsets.symmetric(horizontal: panelGap),
+          minimumSize: Size(target, target),
+          iconSize: 18,
+          tapTargetSize: dense ? MaterialTapTargetSize.shrinkWrap : null,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
           shape: const RoundedRectangleBorder(borderRadius: controlCorners),
           textStyle: textTheme.labelLarge,
         ),
       ),
       iconButtonTheme: IconButtonThemeData(
         style: IconButton.styleFrom(
-          minimumSize: const Size.square(touchTarget),
+          minimumSize: Size.square(target),
+          iconSize: 20,
+          padding: EdgeInsets.zero,
+          tapTargetSize: dense ? MaterialTapTargetSize.shrinkWrap : null,
+          shape: const RoundedRectangleBorder(borderRadius: controlCorners),
         ),
       ),
       chipTheme: ChipThemeData(
-        shape: StadiumBorder(side: BorderSide(color: scheme.outlineVariant)),
+        shape: const RoundedRectangleBorder(borderRadius: controlCorners),
+        side: BorderSide(color: scheme.outlineVariant),
         backgroundColor: scheme.surfaceContainerLow,
+        selectedColor: scheme.primaryContainer,
+        showCheckmark: false,
         labelStyle: textTheme.labelMedium?.copyWith(
           color: scheme.onSurfaceVariant,
         ),
-        padding: const EdgeInsets.symmetric(
-          horizontal: controlGap,
-          vertical: smallGap,
+        secondaryLabelStyle: textTheme.labelMedium?.copyWith(
+          color: scheme.onPrimaryContainer,
+        ),
+        labelPadding: const EdgeInsets.symmetric(horizontal: 6),
+        padding: EdgeInsets.symmetric(
+          horizontal: smallGap,
+          vertical: dense ? 3 : 6,
         ),
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: scheme.surfaceContainerLow,
         surfaceTintColor: Colors.transparent,
         elevation: 3,
+        titleTextStyle: textTheme.titleMedium?.copyWith(
+          color: scheme.onSurface,
+        ),
+        contentTextStyle: textTheme.bodyMedium?.copyWith(
+          color: scheme.onSurface,
+        ),
         shape: const RoundedRectangleBorder(borderRadius: panelCorners),
       ),
       snackBarTheme: SnackBarThemeData(
@@ -318,29 +375,19 @@ abstract final class AppTheme {
         ),
         shape: const RoundedRectangleBorder(borderRadius: controlCorners),
       ),
-      navigationRailTheme: NavigationRailThemeData(
-        backgroundColor: scheme.surfaceContainer,
-        indicatorColor: scheme.secondaryContainer,
-        indicatorShape: const RoundedRectangleBorder(
-          borderRadius: controlCorners,
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: SegmentedButton.styleFrom(
+          textStyle: textTheme.labelLarge,
+          minimumSize: Size(0, target),
+          shape: const RoundedRectangleBorder(borderRadius: controlCorners),
+          side: BorderSide(color: scheme.outline),
         ),
-        selectedIconTheme: IconThemeData(
-          color: scheme.onSecondaryContainer,
-          size: 22,
-        ),
-        unselectedIconTheme: IconThemeData(
-          color: scheme.onSurfaceVariant,
-          size: 22,
-        ),
-        selectedLabelTextStyle: textTheme.labelMedium?.copyWith(
-          color: scheme.onSurface,
-          fontWeight: FontWeight.w600,
-        ),
-        unselectedLabelTextStyle: textTheme.labelMedium?.copyWith(
-          color: scheme.onSurfaceVariant,
-        ),
-        labelType: NavigationRailLabelType.all,
-        minWidth: 64,
+      ),
+      checkboxTheme: CheckboxThemeData(
+        side: BorderSide(color: scheme.onSurfaceVariant, width: 1.4),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+        materialTapTargetSize: dense ? MaterialTapTargetSize.shrinkWrap : null,
+        visualDensity: dense ? VisualDensity.compact : null,
       ),
       scrollbarTheme: ScrollbarThemeData(
         thickness: const WidgetStatePropertyAll(6),

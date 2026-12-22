@@ -17,6 +17,10 @@ final booksStreamProvider = StreamProvider<List<BookRow>>(
   (ref) => ref.watch(booksDaoProvider).watchAll(),
 );
 
+final bookByIdProvider = StreamProvider.family<BookRow?, int>(
+  (ref, bookId) => ref.watch(booksDaoProvider).watchById(bookId),
+);
+
 final bookChaptersStreamProvider =
     StreamProvider.family<List<BookChapterRow>, int>(
       (ref, bookId) => ref.watch(bookChaptersDaoProvider).watchByBook(bookId),

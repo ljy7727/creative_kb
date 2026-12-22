@@ -47,7 +47,7 @@ class UsageLogDao extends DatabaseAccessor<AppDatabase>
     final start = DateTime(at.year, at.month, at.day);
     final (input, output) = await usageBetween(
       start,
-      start.add(const Duration(days: 1)),
+      DateTime(at.year, at.month, at.day + 1),
     );
     return input + output;
   }

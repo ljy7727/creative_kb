@@ -9,6 +9,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/db/database.dart';
+import '../../../shared/dialogs.dart';
+import '../../../shared/page_parts.dart';
 import '../../../shared/theme.dart';
 import '../../../shared/workspace_frame.dart';
 import '../providers/memos_providers.dart';
@@ -196,6 +198,7 @@ class _MemoEditViewState extends ConsumerState<MemoEditView> {
       } else {
         Navigator.of(context).pop();
       }
+      _toast('已保存');
     } catch (e) {
       if (!mounted) return;
       setState(() => _saving = false);
@@ -206,24 +209,12 @@ class _MemoEditViewState extends ConsumerState<MemoEditView> {
   Future<void> _delete() async {
     final row = _row;
     if (row == null) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('删除备忘录？'),
-        content: const Text('正文与图片将一并删除，无法恢复。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+    final confirmed = await confirmDanger(
+      context,
+      title: '删除备忘录？',
+      message: '正文与图片将一并删除，无法恢复。',
     );
-    if (confirmed != true) return;
+    if (!confirmed) return;
     try {
       final store = ref.read(memoImageStoreProvider);
       await ref.read(memosDaoProvider).deleteById(row.id);
@@ -244,78 +235,65 @@ class _MemoEditViewState extends ConsumerState<MemoEditView> {
   }
 
   void _toast(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    if (mounted) showToast(context, message);
   }
 
   @override
   Widget build(BuildContext context) {
     final body = _loading
         ? const Center(child: CircularProgressIndicator())
-        : Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 900),
-              child: ListView(
-                padding: AppTheme.scrollPadding(context),
+        : PageBody(
+            children: [
+              TextField(
+                controller: _titleController,
+                onChanged: (_) => _setDirty(),
+                decoration: const InputDecoration(labelText: '标题（可空）'),
+              ),
+              const SizedBox(height: AppTheme.panelGap),
+              TextField(
+                controller: _contentController,
+                onChanged: (_) => _setDirty(),
+                minLines: 8,
+                maxLines: null,
+                keyboardType: TextInputType.multiline,
+                decoration: const InputDecoration(
+                  labelText: '内容',
+                  alignLabelWithHint: true,
+                ),
+              ),
+              const SizedBox(height: AppTheme.sectionGap),
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  TextField(
-                    controller: _titleController,
-                    onChanged: (_) => _setDirty(),
-                    decoration: const InputDecoration(
-                      labelText: '标题（可空）',
-                      border: OutlineInputBorder(),
-                    ),
+                  OutlinedButton.icon(
+                    onPressed: _addImages,
+                    icon: const Icon(Icons.add_photo_alternate_outlined),
+                    label: const Text('添加图片'),
                   ),
-                  const SizedBox(height: AppTheme.panelGap),
-                  TextField(
-                    controller: _contentController,
-                    onChanged: (_) => _setDirty(),
-                    minLines: 8,
-                    maxLines: null,
-                    keyboardType: TextInputType.multiline,
-                    decoration: const InputDecoration(
-                      labelText: '内容',
-                      alignLabelWithHint: true,
-                      border: OutlineInputBorder(),
-                    ),
+                  const SizedBox(width: AppTheme.controlGap),
+                  Text(
+                    _images.isEmpty ? '' : '共 ${_images.length} 张',
+                    style: Theme.of(context).textTheme.bodySmall,
                   ),
-                  const SizedBox(height: AppTheme.sectionGap),
-                  Wrap(
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: _addImages,
-                        icon: const Icon(Icons.add_photo_alternate_outlined),
-                        label: const Text('添加图片'),
-                      ),
-                      const SizedBox(width: AppTheme.controlGap),
-                      Text(
-                        _images.isEmpty ? '' : '共 ${_images.length} 张',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                  if (_images.isNotEmpty) ...[
-                    const SizedBox(height: AppTheme.panelGap),
-                    Wrap(
-                      spacing: AppTheme.panelGap,
-                      runSpacing: AppTheme.panelGap,
-                      children: [
-                        for (final path in _images)
-                          _ImageThumb(
-                            path: path,
-                            onDelete: () => _removeImage(path),
-                          ),
-                      ],
-                    ),
-                  ],
                 ],
               ),
-            ),
+              if (_images.isNotEmpty) ...[
+                const SizedBox(height: AppTheme.panelGap),
+                Wrap(
+                  spacing: AppTheme.panelGap,
+                  runSpacing: AppTheme.panelGap,
+                  children: [
+                    for (final path in _images)
+                      _ImageThumb(
+                        path: path,
+                        onDelete: () => _removeImage(path),
+                      ),
+                  ],
+                ),
+              ],
+            ],
           );
-    return WorkspaceDetail(
+    final detail = WorkspaceDetail(
       title: _isNew ? '新建备忘录' : '备忘录',
       onClose: widget.onClose,
       actions: [
@@ -335,6 +313,9 @@ class _MemoEditViewState extends ConsumerState<MemoEditView> {
       ],
       body: AbsorbPointer(absorbing: _saving, child: body),
     );
+    // 分栏里切换条目由列表页负责询问，独立页面由返回拦截负责。
+    if (widget.onClose != null) return detail;
+    return UnsavedGuard(isDirty: () => _dirty, label: '备忘录', child: detail);
   }
 }
 

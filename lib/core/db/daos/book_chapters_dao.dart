@@ -32,10 +32,11 @@ class BookChaptersDao extends DatabaseAccessor<AppDatabase>
 
   /// 追加章节时取下一个下标。
   Future<int> nextIndex(int bookId) async {
-    final rows = await (select(
-      bookChapters,
-    )..where((t) => t.bookId.equals(bookId))).get();
-    if (rows.isEmpty) return 0;
-    return rows.map((r) => r.chapterIndex).reduce((a, b) => a > b ? a : b) + 1;
+    final last = bookChapters.chapterIndex.max();
+    final query = selectOnly(bookChapters)
+      ..addColumns([last])
+      ..where(bookChapters.bookId.equals(bookId));
+    final value = (await query.getSingle()).read(last);
+    return value == null ? 0 : value + 1;
   }
 }

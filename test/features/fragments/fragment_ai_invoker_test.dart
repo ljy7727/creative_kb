@@ -1,4 +1,5 @@
 // 灵感优化调用缝：重试只在一层进行，失败与重试消耗的 token 都要上报。
+import 'package:creative_kb/core/llm/intensity.dart';
 import 'package:creative_kb/core/llm/llm_client.dart';
 import 'package:creative_kb/core/llm/providers.dart';
 import 'package:creative_kb/core/storage/secure_keys.dart';
@@ -48,7 +49,7 @@ const _request = FragmentAiRequest(
   baseUrl: 'https://example.invalid',
   keyRef: 'k',
   modelId: 'm',
-  params: OptimizeParams(),
+  params: IntensityParams(),
 );
 
 void main() {

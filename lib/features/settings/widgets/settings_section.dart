@@ -35,17 +35,11 @@ class SettingsSection extends StatelessWidget {
                 ),
               ),
             ],
-            const SizedBox(height: AppTheme.controlGap),
+            const SizedBox(height: AppTheme.panelGap),
             ...children,
           ],
         ),
       ),
     );
   }
-}
-
-void showSettingsToast(BuildContext context, String message) {
-  ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(message)));
 }

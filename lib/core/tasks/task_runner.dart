@@ -1,6 +1,7 @@
 // 异步任务队列（docs/01 core/tasks/task_runner.dart，docs/02 A5）。
 // 约束：并发 1；状态机 pending→running→success/failed（随时可 cancelled）；
-// 失败自动重试 ≤2（指数退避 2s/8s）；单任务超时 120s；
+// 失败自动重试 ≤2（指数退避 2s/8s）；120s 没有任何进展判为超时，
+// 有流式输出时由 heartbeat 顺延，总时长另有硬上限；
 // 启动时把遗留 running 重置为 pending 并恢复队列；
 // 记账统一在任务收尾写 usage_log（成功/失败都记），日额度超限直接拦截。
 // 与 LLM 层解耦：handler 由业务模块注册，本类不依赖 core/llm（并行开发）。
@@ -87,6 +88,15 @@ class TaskContext {
   /// 当前尝试次数（1 起）。
   int get attempt => _attempt;
 
+  void Function()? _onHeartbeat;
+
+  /// 任务仍有进展（如收到一段流式输出）：顺延超时；已取消或已放弃时抛出
+  /// [TaskCancelledException]，让调用方立即断开请求。
+  void heartbeat() {
+    throwIfCancelled();
+    _onHeartbeat?.call();
+  }
+
   /// 已超时放弃：旧执行仍在跑，借 [isCancelled] 通知它别再写库。
   bool _abandoned = false;
 
@@ -124,6 +134,7 @@ class TaskRunner {
     UsageLedger? ledger,
     Future<void> Function(Duration delay)? sleep,
     this.taskTimeout = const Duration(seconds: 120),
+    this.maxDuration = const Duration(minutes: 15),
     this.maxRetries = 2,
     bool Function(Object error)? isRetryable,
   }) : _ledger = ledger ?? UsageLedger(_db),
@@ -137,7 +148,12 @@ class TaskRunner {
   final AppDatabase _db;
   final UsageLedger _ledger;
   final Future<void> Function(Duration delay) _sleep;
+
+  /// 多久没有进展算超时（见 [TaskContext.heartbeat]）。
   final Duration taskTimeout;
+
+  /// 单次执行总时长上限，防止持续输出的任务永远占住队列。
+  final Duration maxDuration;
 
   /// 每个失败后的最大重试次数（不含首次执行，docs/02 A5：≤2）。
   final int maxRetries;
@@ -172,6 +188,10 @@ class TaskRunner {
     if (_started) return;
     _started = true;
     await _queueDao.resetRunningToPending();
+    // 历史行只用于排查，payload 与结果含正文，过期即清理。
+    await _queueDao.removeFinishedBefore(
+      DateTime.now().subtract(const Duration(days: 30)),
+    );
     final restored = await _queueDao.pending(limit: 100000);
     for (final row in restored) {
       // 启动读库期间可能已有新任务入队，避免同一任务排两次。
@@ -319,7 +339,7 @@ class TaskRunner {
           if (handler == null) {
             throw NonRetryableTaskError('任务类型未注册处理器：${row.taskType}');
           }
-          await handler(context).timeout(taskTimeout);
+          await _runGuarded(handler, context);
           if (_cancelRequested.remove(id)) {
             await _finishCancelled(context);
           } else {
@@ -348,6 +368,34 @@ class TaskRunner {
     } finally {
       if (_runningId == id) _runningId = null;
       _cancelRequested.remove(id);
+    }
+  }
+
+  /// 执行 handler；无进展达 [taskTimeout] 或总时长达 [maxDuration] 时抛
+  /// [TimeoutException]。
+  Future<void> _runGuarded(TaskHandler handler, TaskContext context) async {
+    final expired = Completer<void>();
+    void expire(Duration limit) {
+      if (!expired.isCompleted) {
+        expired.completeError(TimeoutException(null, limit));
+      }
+    }
+
+    Timer? idle;
+    void arm() {
+      idle?.cancel();
+      idle = Timer(taskTimeout, () => expire(taskTimeout));
+    }
+
+    final hard = Timer(maxDuration, () => expire(maxDuration));
+    arm();
+    context._onHeartbeat = arm;
+    try {
+      await Future.any([handler(context), expired.future]);
+    } finally {
+      context._onHeartbeat = null;
+      idle?.cancel();
+      hard.cancel();
     }
   }
 
@@ -405,10 +453,9 @@ class TaskRunner {
 
   String _errorText(Object error) {
     if (error is TimeoutException) {
-      final seconds = taskTimeout.inSeconds;
-      return seconds >= 1
-          ? '任务超时（超过 ${seconds}s 未完成）'
-          : '任务超时（超过 ${taskTimeout.inMilliseconds}ms 未完成）';
+      final limit = error.duration ?? taskTimeout;
+      if (limit == maxDuration) return '任务超时（总时长超过 ${limit.inMinutes} 分钟）';
+      return '任务超时（${limit.inSeconds} 秒内没有任何响应）';
     }
     return error.toString();
   }

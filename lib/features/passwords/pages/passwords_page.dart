@@ -1,10 +1,11 @@
 // 密码本列表（v0.3）：名称搜索、按更新时间倒序；条目内容加密存储。
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 
 import '../../../shared/breakpoints.dart';
 import '../../../shared/empty_state.dart';
+import '../../../shared/formats.dart';
+import '../../../shared/record_tile.dart';
 import '../../../shared/theme.dart';
 import '../../../shared/workspace_frame.dart';
 import '../../../shared/workspace_header.dart';
@@ -75,7 +76,6 @@ class _PasswordsPageState extends ConsumerState<PasswordsPage> {
                 header: WorkspaceHeader(
                   title: '密码本',
                   subtitle: '集中管理账号资料，自定义字段与备注在本地加密保存。',
-                  icon: Icons.key_outlined,
                   actions: [
                     FilledButton.icon(
                       onPressed: () => _openEditor(),
@@ -95,7 +95,7 @@ class _PasswordsPageState extends ConsumerState<PasswordsPage> {
                     ),
                     Text(
                       keyword.isEmpty
-                          ? '共 ${entries.length} 条 · 字段与备注加密存储'
+                          ? '共 ${entries.length} 条，字段与备注已加密'
                           : '找到 ${visible.length} / ${entries.length} 条记录',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
@@ -117,39 +117,21 @@ class _PasswordsPageState extends ConsumerState<PasswordsPage> {
                 itemCount: visible.length,
                 itemBuilder: (context, index) {
                   final entry = visible[index];
-                  return Card(
-                    child: ListTile(
-                      selected: split && selectedId == entry.id,
-                      contentPadding: AppTheme.toolbarPadding,
-                      leading: CircleAvatar(
-                        backgroundColor: theme.colorScheme.secondaryContainer,
-                        foregroundColor: theme.colorScheme.onSecondaryContainer,
-                        child: const Icon(Icons.key_outlined),
-                      ),
-                      title: Text(
-                        entry.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: Padding(
-                        padding: const EdgeInsets.only(top: AppTheme.smallGap),
-                        child: Text(
-                          '内容已加密\n更新 ${DateFormat('MM-dd HH:mm').format(entry.updatedAt)}',
+                  return RecordTile(
+                    title: entry.name,
+                    meta: ['更新于 ${friendlyTime(entry.updatedAt)}'],
+                    selected: split && selectedId == entry.id,
+                    onTap: () {
+                      if (split) {
+                        setState(() => _selectedEntryId = entry.id);
+                        return;
+                      }
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => PasswordDetailPage(entryId: entry.id),
                         ),
-                      ),
-                      onTap: () {
-                        if (split) {
-                          setState(() => _selectedEntryId = entry.id);
-                          return;
-                        }
-                        Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) =>
-                                PasswordDetailPage(entryId: entry.id),
-                          ),
-                        );
-                      },
-                    ),
+                      );
+                    },
                   );
                 },
                 listWidth: 320,

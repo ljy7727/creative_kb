@@ -1,9 +1,18 @@
-import 'dart:convert';
-
 import '../../../core/db/database.dart';
+import '../../../core/llm/json_extract.dart';
 import '../models/prompt_models.dart';
 import 'prompt_templates.dart';
 import 'prompt_variables.dart';
+
+/// 提示词模块的 AI 操作；[taskType] 写入用量记录。
+enum PromptAiOperation {
+  generate('generate'),
+  optimize('optimize'),
+  extractVariables('extract_variables');
+
+  const PromptAiOperation(this.taskType);
+  final String taskType;
+}
 
 /// AI 调用接缝：本模块只依赖该抽象。生产实现把它适配到 core/llm 的
 /// StructuredOutput/TaskRunner（JSON 围栏剥离、额度防护与 token 记账由 core
@@ -11,6 +20,7 @@ import 'prompt_variables.dart';
 abstract interface class PromptAiInvoker {
   /// 返回模型原始文本输出；[intensityCode] 为思考强度预设 code（docs/02 A4）。
   Future<String> invoke({
+    required PromptAiOperation operation,
     required String systemPrompt,
     required String userPrompt,
     required String intensityCode,
@@ -196,6 +206,7 @@ class PromptAiService {
   }) async {
     if (fragments.isEmpty) throw PromptAiException('请先选择至少一条灵感碎片');
     return _runWithRetry(
+      operation: PromptAiOperation.generate,
       system: buildStyleGenerateSystemPrompt(type),
       baseUser: buildStyleGenerateUserPrompt(type: type, fragments: fragments),
       intensityCode: intensityCode,
@@ -220,6 +231,7 @@ class PromptAiService {
       throw PromptAiException('请先填写目标风格');
     }
     return _runWithRetry(
+      operation: PromptAiOperation.optimize,
       system: buildOptimizeSystemPrompt(),
       baseUser: buildOptimizeUserPrompt(
         body: body,
@@ -238,6 +250,7 @@ class PromptAiService {
     required String intensityCode,
   }) {
     return _runWithRetry<VariablesExtractResult>(
+      operation: PromptAiOperation.extractVariables,
       system: buildVariablesSystemPrompt(),
       baseUser: buildVariablesUserPrompt(body),
       intensityCode: intensityCode,
@@ -246,6 +259,7 @@ class PromptAiService {
   }
 
   Future<T> _runWithRetry<T>({
+    required PromptAiOperation operation,
     required String system,
     required String baseUser,
     required String intensityCode,
@@ -258,6 +272,7 @@ class PromptAiService {
           : '$baseUser\n\n注意：上一次输出未通过校验（$lastError），请严格按约定只输出 JSON。';
       // 额度、Key、网络等调用失败直接上抛，只有输出格式不合约定才重试。
       final raw = await _invoker.invoke(
+        operation: operation,
         systemPrompt: system,
         userPrompt: user,
         intensityCode: intensityCode,
@@ -272,16 +287,9 @@ class PromptAiService {
   }
 }
 
-/// 剥离 ```json 围栏并要求解码结果为对象（docs/01 第五节）。
+/// 提取 JSON 并要求结果为对象（docs/01 第五节）。
 Map<String, dynamic> _decodeJsonObject(String raw) {
-  var text = raw.trim();
-  final fenced = RegExp(r'```(?:json)?\s*([\s\S]*?)```').firstMatch(text);
-  if (fenced != null) text = fenced.group(1)!.trim();
-  try {
-    final decoded = jsonDecode(text);
-    if (decoded is Map<String, dynamic>) return decoded;
-  } on FormatException {
-    // 落到下方统一报错，由上层把错误拼回消息重试。
-  }
+  final value = extractJson(raw).value;
+  if (value is Map<String, dynamic>) return value;
   throw PromptAiException('模型未输出合法 JSON');
 }

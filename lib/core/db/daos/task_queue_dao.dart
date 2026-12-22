@@ -69,6 +69,19 @@ class TaskQueueDao extends DatabaseAccessor<AppDatabase>
         const TaskQueueCompanion(status: Value(QueueTaskStatus.pending)),
       );
 
+  /// 清理早于 [cutoff] 的终态任务。
+  Future<int> removeFinishedBefore(DateTime cutoff) =>
+      (delete(taskQueue)..where(
+            (t) =>
+                t.status.isInValues([
+                  QueueTaskStatus.success,
+                  QueueTaskStatus.failed,
+                  QueueTaskStatus.cancelled,
+                ]) &
+                t.finishedAt.isSmallerThanValue(cutoff),
+          ))
+          .go();
+
   Future<int> remove(int id) =>
       (delete(taskQueue)..where((t) => t.id.equals(id))).go();
 }

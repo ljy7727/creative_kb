@@ -1,37 +1,19 @@
-import 'dart:io';
-import 'dart:ui' as ui;
-
 import 'package:creative_kb/app.dart';
 import 'package:creative_kb/core/db/database.dart';
 import 'package:creative_kb/core/db/database_provider.dart';
 import 'package:creative_kb/features/settings/providers/settings_providers.dart';
 import 'package:creative_kb/features/shell/app_shell.dart';
+import 'package:creative_kb/features/shell/shell_sidebar.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'capture.dart';
 import 'sample_library.dart';
 
 void main() {
-  const capture = bool.fromEnvironment('CREATIVE_KB_CAPTURE');
   final boundaryKey = GlobalKey();
-
-  Future<void> screenshot(WidgetTester tester, String name) async {
-    if (!capture) return;
-    final boundary =
-        boundaryKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
-    await tester.runAsync(() async {
-      final image = await boundary.toImage(pixelRatio: 1);
-      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      image.dispose();
-      final output = File('build/test_screenshots/$name.png');
-      await output.parent.create(recursive: true);
-      await output.writeAsBytes(bytes!.buffer.asUint8List());
-    });
-  }
 
   for (final size in [
     const Size(1440, 960),
@@ -45,28 +27,7 @@ void main() {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      if (capture) {
-        await tester.runAsync(() async {
-          final font = File('C:/Windows/Fonts/msyh.ttc');
-          if (await font.exists()) {
-            final loader = FontLoader('Microsoft YaHei')
-              ..addFont(
-                Future.value(ByteData.sublistView(await font.readAsBytes())),
-              );
-            await loader.load();
-          }
-          final icons = File(
-            '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts/materialicons-regular.otf',
-          );
-          if (await icons.exists()) {
-            final loader = FontLoader('MaterialIcons')
-              ..addFont(
-                Future.value(ByteData.sublistView(await icons.readAsBytes())),
-              );
-            await loader.load();
-          }
-        });
-      }
+      await loadCaptureFonts(tester);
       await db.fragmentsDao.add(
         FragmentsCompanion.insert(
           source: FragmentSource.manual,
@@ -106,15 +67,14 @@ void main() {
       );
       await tester.pumpAndSettle();
       final suffix = '${size.width.toInt()}';
-      await screenshot(tester, 'workspace-inspiration-$suffix');
+      await capture(tester, boundaryKey, 'workspace-inspiration-$suffix');
       expect(tester.takeException(), isNull);
 
       Future<void> select(int index) async {
         if (size.width >= 700) {
-          final rail = tester.widget<NavigationRail>(
-            find.byType(NavigationRail),
-          );
-          rail.onDestinationSelected!(index);
+          tester
+              .widget<ShellSidebar>(find.byType(ShellSidebar))
+              .onSelected(index);
         } else if (index < 3) {
           await tester.tap(find.text(['灵感', '提示词', '资料库'][index]).last);
         } else {
@@ -144,7 +104,11 @@ void main() {
       for (var index = 1; index < 8; index++) {
         await select(index);
         if (index != 2) {
-          await screenshot(tester, 'workspace-${names[index]}-$suffix');
+          await capture(
+            tester,
+            boundaryKey,
+            'workspace-${names[index]}-$suffix',
+          );
         }
         expect(
           tester.takeException(),
@@ -152,14 +116,14 @@ void main() {
           reason: 'module $index at $size must fit',
         );
         if (index == 2) {
-          expect(find.text('青云宗'), findsOneWidget);
-          await screenshot(tester, 'workspace-library-$suffix');
+          expect(find.text('青云宗'), findsWidgets);
+          await capture(tester, boundaryKey, 'workspace-library-$suffix');
           await tester.enterText(
             find.widgetWithText(TextField, '快速筛选名称、摘要、正文或标签'),
             '护山大阵',
           );
           await tester.pumpAndSettle();
-          expect(find.text('青云宗'), findsOneWidget);
+          expect(find.text('青云宗'), findsWidgets);
           expect(find.text('翰林学士'), findsNothing);
         }
       }

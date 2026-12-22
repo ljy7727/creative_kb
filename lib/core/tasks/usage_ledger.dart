@@ -1,6 +1,7 @@
 // token 记账 + 额度防护（docs/01 core/tasks/usage_ledger.dart，docs/02 A5）。
-// 约定：记账行只由 TaskRunner 在任务收尾时统一写入（成功/失败/拦截都记），
-// 业务 handler 仅通过 TaskContext.reportUsage 上报，避免重复记账。
+// 队列任务的记账行由 TaskRunner 在收尾时统一写入（成功/失败/拦截都记），
+// handler 只经 TaskContext.reportUsage 上报；不进队列的直接调用（入库整理、
+// 搜集、OCR、提示词、嵌入）自行调用 blockIfExceeded + record。
 import 'package:drift/drift.dart';
 
 import '../db/app_setting_keys.dart';
@@ -62,6 +63,36 @@ class UsageLedger {
     limitTokens: await dailyTokenLimit(),
   );
 
+  /// 直接调用前的额度检查：已超额时留下拦截记录并返回提示文案，否则返回 null。
+  Future<String?> blockIfExceeded({
+    required String module,
+    required String taskType,
+    String providerName = '',
+    String model = '',
+    String? presetCode,
+  }) async {
+    final quota = await dailyUsage();
+    if (!quota.exceeded) return null;
+    final message = quota.blockedMessage();
+    await record(
+      module: module,
+      taskType: taskType,
+      providerName: providerName,
+      model: model,
+      presetCode: presetCode,
+      status: UsageStatus.blocked,
+      error: message,
+    );
+    return message;
+  }
+
+  /// 按「单次上限」封顶 max_tokens；[requested] 为 null 时直接取上限。
+  Future<int?> capMaxTokens(int? requested) async {
+    final cap = await singleTaskTokenCap();
+    if (cap == null) return requested;
+    return requested == null || requested > cap ? cap : requested;
+  }
+
   /// 任务收尾统一落账：每份 UsageReport 一行；无上报且 [writeSyntheticWhenEmpty]
   /// 为真时补一行零 token 记录，保证「成功失败都记」（docs/02 A5）。
   Future<void> writeTaskReports({
@@ -75,14 +106,9 @@ class UsageLedger {
   }) async {
     if (reports.isEmpty) {
       if (!writeSyntheticWhenEmpty) return;
-      await _insert(
+      await record(
         module: module,
         taskType: taskType,
-        providerName: '',
-        model: '',
-        presetCode: null,
-        inputTokens: 0,
-        outputTokens: 0,
         durationMs: fallbackDurationMs,
         status: status,
         error: error,
@@ -90,7 +116,7 @@ class UsageLedger {
       return;
     }
     for (final report in reports) {
-      await _insert(
+      await record(
         module: module,
         taskType: taskType,
         providerName: report.providerName,
@@ -112,29 +138,23 @@ class UsageLedger {
     required String module,
     required String taskType,
     required String error,
-  }) => _insert(
+  }) => record(
     module: module,
     taskType: taskType,
-    providerName: '',
-    model: '',
-    presetCode: null,
-    inputTokens: 0,
-    outputTokens: 0,
-    durationMs: 0,
     status: UsageStatus.blocked,
     error: error,
   );
 
-  /// 费用估算查内置价格表（docs/00 D5）：查不到只记 token，costEstimate 为 null。
-  Future<void> _insert({
+  /// 写一行记账。费用按价格表估算（docs/00 D5）：查不到只记 token。
+  Future<void> record({
     required String module,
     required String taskType,
-    required String providerName,
-    required String model,
-    required String? presetCode,
-    required int inputTokens,
-    required int outputTokens,
-    required int durationMs,
+    String providerName = '',
+    String model = '',
+    String? presetCode,
+    int inputTokens = 0,
+    int outputTokens = 0,
+    int durationMs = 0,
     required UsageStatus status,
     String? error,
   }) async {
@@ -148,11 +168,13 @@ class UsageLedger {
         inputTokens: Value(inputTokens),
         outputTokens: Value(outputTokens),
         costEstimate: Value(
-          await CostEstimator(_db).estimate(
-            modelId: model,
-            inputTokens: inputTokens,
-            outputTokens: outputTokens,
-          ),
+          inputTokens + outputTokens == 0
+              ? null
+              : await CostEstimator(_db).estimate(
+                  modelId: model,
+                  inputTokens: inputTokens,
+                  outputTokens: outputTokens,
+                ),
         ),
         durationMs: Value(durationMs),
         status: status,

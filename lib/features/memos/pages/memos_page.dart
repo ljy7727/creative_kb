@@ -1,13 +1,13 @@
 // 备忘录列表（v0.3）：标题/正文搜索、按更新时间倒序、悬浮新建。
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 
 import '../../../core/db/database.dart';
+import '../../../core/llm/json_extract.dart';
 import '../../../shared/breakpoints.dart';
 import '../../../shared/empty_state.dart';
+import '../../../shared/formats.dart';
+import '../../../shared/record_tile.dart';
 import '../../../shared/theme.dart';
 import '../../../shared/workspace_frame.dart';
 import '../../../shared/workspace_header.dart';
@@ -93,12 +93,21 @@ class _MemosPageState extends ConsumerState<MemosPage> {
                 context,
                 constraints.maxWidth,
               );
+              // 分栏时右侧不留空：没有选择就打开第一条。
+              if (split && !_detailDirty) {
+                final next = followSelection(
+                  _selectedMemoId,
+                  all: memos.map((item) => item.id),
+                  visible: visible.map((item) => item.id),
+                );
+                if (next != _selectedMemoId) _editorKey = GlobalKey();
+                _selectedMemoId = next;
+              }
               final selectedId = _selectedMemoId;
               return MasterDetailLayout(
                 header: WorkspaceHeader(
                   title: '备忘录',
                   subtitle: '随手记下想法、待办与图片，留住创作中的每个细节。',
-                  icon: Icons.sticky_note_2_outlined,
                   actions: [
                     FilledButton.icon(
                       onPressed: () => _openEditor(embedded: split),
@@ -118,7 +127,7 @@ class _MemosPageState extends ConsumerState<MemosPage> {
                     ),
                     Text(
                       keyword.isEmpty
-                          ? '共 ${memos.length} 条 · 含图片 ${memos.where((m) => decodeMemoImages(m.images).isNotEmpty).length} 条'
+                          ? '共 ${memos.length} 条，按更新时间排列'
                           : '找到 ${visible.length} / ${memos.length} 条记录',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
@@ -184,57 +193,22 @@ class _MemoTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final imageCount = decodeMemoImages(memo.images).length;
-    final title = memo.title.trim().isEmpty ? '无标题' : memo.title.trim();
-    final snippet = memo.content.replaceAll('\n', ' ').trim();
-    return Card(
-      margin: EdgeInsets.zero,
-      child: ListTile(
-        selected: selected,
-        onTap: onTap,
-        contentPadding: AppTheme.toolbarPadding,
-        leading: CircleAvatar(
-          backgroundColor: theme.colorScheme.secondaryContainer,
-          foregroundColor: theme.colorScheme.onSecondaryContainer,
-          child: Icon(
-            imageCount > 0 ? Icons.photo_library_outlined : Icons.notes,
-          ),
-        ),
-        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const SizedBox(height: AppTheme.smallGap),
-            Text(
-              snippet.isEmpty ? (imageCount > 0 ? '（图片备忘录）' : '（空）') : snippet,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-            const SizedBox(height: AppTheme.controlGap),
-            Text(
-              [
-                '更新 ${DateFormat('MM-dd HH:mm').format(memo.updatedAt)}',
-                if (imageCount > 0) '$imageCount 张图片',
-              ].join(' · '),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-      ),
+    final content = memo.content.trim();
+    return RecordTile(
+      title: memo.title.trim().isEmpty
+          ? firstLine(content, fallback: imageCount > 0 ? '图片备忘录' : '空备忘录')
+          : memo.title.trim(),
+      snippet: content,
+      meta: [
+        friendlyTime(memo.updatedAt),
+        if (imageCount > 0) '$imageCount 张图片',
+      ],
+      selected: selected,
+      onTap: onTap,
     );
   }
 }
 
 /// 解析 images JSON 数组（损坏按空处理）。
-List<String> decodeMemoImages(String json) {
-  try {
-    final decoded = jsonDecode(json);
-    if (decoded is List) return [for (final item in decoded) '$item'];
-  } catch (_) {
-    // 损坏按空处理。
-  }
-  return const [];
-}
+List<String> decodeMemoImages(String json) => decodeStringList(json);

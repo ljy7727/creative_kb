@@ -1,17 +1,14 @@
 // 断点边界与深色主题：各宽度临界值两侧、手机键盘弹出时，八个模块均不得溢出。
-import 'dart:io';
-import 'dart:ui' as ui;
-
 import 'package:creative_kb/app.dart';
 import 'package:creative_kb/core/db/database.dart';
 import 'package:creative_kb/core/db/database_provider.dart';
 import 'package:creative_kb/features/settings/providers/settings_providers.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'capture.dart';
 import 'sample_library.dart';
 
 const _digits = [
@@ -26,22 +23,7 @@ const _digits = [
 ];
 
 void main() {
-  const capture = bool.fromEnvironment('CREATIVE_KB_CAPTURE');
   final boundaryKey = GlobalKey();
-
-  Future<void> screenshot(WidgetTester tester, String name) async {
-    if (!capture) return;
-    final boundary =
-        boundaryKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
-    await tester.runAsync(() async {
-      final image = await boundary.toImage(pixelRatio: 1);
-      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      image.dispose();
-      final output = File('build/test_screenshots/$name.png');
-      await output.parent.create(recursive: true);
-      await output.writeAsBytes(bytes!.buffer.asUint8List());
-    });
-  }
 
   const cases = <(Size, ThemeMode, double)>[
     (Size(1100, 700), ThemeMode.light, 0),
@@ -69,28 +51,7 @@ void main() {
         tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
       }
       addTearDown(tester.view.reset);
-      if (capture) {
-        await tester.runAsync(() async {
-          final font = File('C:/Windows/Fonts/msyh.ttc');
-          if (await font.exists()) {
-            final loader = FontLoader('Microsoft YaHei')
-              ..addFont(
-                Future.value(ByteData.sublistView(await font.readAsBytes())),
-              );
-            await loader.load();
-          }
-          final icons = File(
-            '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts/materialicons-regular.otf',
-          );
-          if (await icons.exists()) {
-            final loader = FontLoader('MaterialIcons')
-              ..addFont(
-                Future.value(ByteData.sublistView(await icons.readAsBytes())),
-              );
-            await loader.load();
-          }
-        });
-      }
+      await loadCaptureFonts(tester);
       await seedSampleLibrary(db);
       await tester.pumpWidget(
         ProviderScope(
@@ -113,8 +74,9 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull, reason: '模块 ${index + 1}');
         if (mode == ThemeMode.dark && keyboard == 0) {
-          await screenshot(
+          await capture(
             tester,
+            boundaryKey,
             'dark-${index + 1}-${size.width.toInt()}x${size.height.toInt()}',
           );
         }

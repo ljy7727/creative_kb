@@ -2,6 +2,8 @@
 // 预设种子与落盘由 core/seed 负责，本文件只做参数消费：解析 → chat 参数。
 import 'dart:convert';
 
+import '../db/database.dart';
+
 /// 内置预设 code（intensity_presets.code，docs/02 A4）。
 abstract final class IntensityCodes {
   static const fast = 'fast';
@@ -16,14 +18,20 @@ abstract final class IntensityCodes {
 /// `{"temperature":0.7,"topP":0.9,"maxTokens":4096,"extra":{...}}`。
 class IntensityParams {
   const IntensityParams({
+    this.code,
     this.temperature,
     this.topP,
     this.maxTokens,
     this.extra = const {},
   });
 
-  factory IntensityParams.fromJson(Map<String, dynamic> json) =>
+  /// 预设行 → 参数，保留档位 code 供记账。
+  factory IntensityParams.fromPreset(IntensityPreset preset) =>
+      IntensityParams.fromJsonString(preset.params, code: preset.code);
+
+  factory IntensityParams.fromJson(Map<String, dynamic> json, {String? code}) =>
       IntensityParams(
+        code: code,
         temperature: (json['temperature'] as num?)?.toDouble(),
         topP: (json['topP'] as num?)?.toDouble(),
         maxTokens: (json['maxTokens'] as num?)?.toInt(),
@@ -33,19 +41,20 @@ class IntensityParams {
       );
 
   /// 解析 intensity_presets.params；空串/非法 JSON/顶层非对象按默认（不设限）。
-  factory IntensityParams.fromJsonString(String paramsJson) {
-    if (paramsJson.trim().isEmpty) return const IntensityParams();
+  factory IntensityParams.fromJsonString(String paramsJson, {String? code}) {
     try {
       final decoded = jsonDecode(paramsJson);
       if (decoded is Map<String, dynamic>) {
-        return IntensityParams.fromJson(decoded);
+        return IntensityParams.fromJson(decoded, code: code);
       }
-    } on FormatException {
-      // 非法参数回落默认值，不阻断任务
+    } on Object {
+      // 空串、非法 JSON 或字段类型不符：回落默认值，不阻断任务。
     }
-    return const IntensityParams();
+    return IntensityParams(code: code);
   }
 
+  /// 档位 code；仅用于记账与展示，不参与请求与序列化。
+  final String? code;
   final double? temperature;
   final double? topP;
   final int? maxTokens;
@@ -53,6 +62,21 @@ class IntensityParams {
   /// 附加参数：deep 档的 stepByStep/vendorReasoning 为内部语义键（见
   /// [_internalKeys]）；其余键视为厂商自定义请求体参数，调用时透传。
   final Map<String, dynamic> extra;
+
+  /// 按「单次上限」封顶；[cap] 为 null 或非正数表示不限。
+  IntensityParams capped(int? cap) {
+    final current = maxTokens;
+    if (cap == null || cap <= 0 || (current != null && current <= cap)) {
+      return this;
+    }
+    return IntensityParams(
+      code: code,
+      temperature: temperature,
+      topP: topP,
+      maxTokens: cap,
+      extra: extra,
+    );
+  }
 
   bool get requestsStepByStep => extra['stepByStep'] == true;
 

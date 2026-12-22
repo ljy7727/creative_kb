@@ -55,7 +55,7 @@ final usageTotalsProvider = FutureProvider<UsageTotals>((ref) async {
   final dayStart = DateTime(now.year, now.month, now.day);
   final (todayIn, todayOut) = await dao.usageBetween(
     dayStart,
-    dayStart.add(const Duration(days: 1)),
+    DateTime(now.year, now.month, now.day + 1),
   );
   final (totalIn, totalOut) = await dao.usageBetween(
     DateTime.fromMillisecondsSinceEpoch(0),

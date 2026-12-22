@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 
 import '../db/database.dart';
+import '../db/like.dart';
 import 'vector_index.dart';
 
 /// FTS 权重（docs/02 D4）：score = 0.6 * FTS归一 + 0.6 * 余弦相似度。
@@ -197,7 +198,7 @@ class HybridSearchService {
               ..where(
                 t.categoryPath.equals(categoryPath) |
                     t.categoryPath.like(
-                      '${_escapeLike(categoryPath)}/%',
+                      '${escapeLike(categoryPath)}/%',
                       escapeChar: '\\',
                     ),
               ))
@@ -220,7 +221,7 @@ class HybridSearchService {
       );
       variables.addAll([
         Variable.withString(categoryPath),
-        Variable.withString('${_escapeLike(categoryPath)}/%'),
+        Variable.withString('${escapeLike(categoryPath)}/%'),
       ]);
     }
     for (final token in shortTokens) {
@@ -230,7 +231,7 @@ class HybridSearchService {
         " OR e.content_md LIKE ? ESCAPE '\\')",
       );
       variables.addAll(
-        List.generate(3, (_) => Variable.withString('%${_escapeLike(token)}%')),
+        List.generate(3, (_) => Variable.withString('%${escapeLike(token)}%')),
       );
     }
     variables.add(Variable.withInt(limit));
@@ -243,16 +244,21 @@ class HybridSearchService {
           readsFrom: {_db.kbEntries},
         )
         .get();
-    final result = <(KbEntry, double)>[];
-    for (final row in rows) {
-      final id = row.read<int>('e_id');
-      final score = row.data['score'];
-      final entry = await _db.kbEntriesDao.byId(id);
-      if (entry != null && score is num) {
-        result.add((entry, score.toDouble()));
-      }
-    }
-    return result;
+    final scores = <int, double>{
+      for (final row in rows)
+        if (row.data['score'] case final num score)
+          row.read<int>('e_id'): score.toDouble(),
+    };
+    final entries = {
+      for (final entry in await (_db.select(
+        _db.kbEntries,
+      )..where((t) => t.id.isIn(scores.keys))).get())
+        entry.id: entry,
+    };
+    return [
+      for (final MapEntry(key: id, value: score) in scores.entries)
+        if (entries[id] case final entry?) (entry, score),
+    ];
   }
 
   /// 短词全表 LIKE 扫描（trigram 无法 MATCH <3 字符查询时的回退）。
@@ -263,9 +269,9 @@ class HybridSearchService {
   }) async {
     Expression<bool> conditions(KbEntries t) {
       Expression<bool> single(String token) =>
-          t.entryName.like('%${_escapeLike(token)}%', escapeChar: '\\') |
-          t.summary.like('%${_escapeLike(token)}%', escapeChar: '\\') |
-          t.contentMd.like('%${_escapeLike(token)}%', escapeChar: '\\');
+          t.entryName.like('%${escapeLike(token)}%', escapeChar: '\\') |
+          t.summary.like('%${escapeLike(token)}%', escapeChar: '\\') |
+          t.contentMd.like('%${escapeLike(token)}%', escapeChar: '\\');
       Expression<bool>? combined;
       for (final token in tokens) {
         combined = combined == null ? single(token) : combined & single(token);
@@ -275,7 +281,7 @@ class HybridSearchService {
             combined! &
             (t.categoryPath.equals(categoryPath) |
                 t.categoryPath.like(
-                  '${_escapeLike(categoryPath)}/%',
+                  '${escapeLike(categoryPath)}/%',
                   escapeChar: '\\',
                 ));
       }
@@ -284,14 +290,19 @@ class HybridSearchService {
 
     return (_db.select(_db.kbEntries)
           ..where(conditions)
+          // 名称命中的先取，否则会被 limit 按入库顺序截掉。
+          ..orderBy([
+            (t) => OrderingTerm.desc(
+              Expression.and([
+                for (final token in tokens)
+                  t.entryName.like('%${escapeLike(token)}%', escapeChar: r'\'),
+              ]),
+            ),
+            (t) => OrderingTerm.desc(t.updatedAt),
+          ])
           ..limit(limit))
         .get();
   }
-
-  static String _escapeLike(String value) => value
-      .replaceAll('\\', '\\\\')
-      .replaceAll('%', '\\%')
-      .replaceAll('_', '\\_');
 
   /// 纯函数合并：FTS min-max 归一 + 余弦，score = 0.6*fts归一 + 0.6*cos（docs/02 D4）。
   /// 便于对已知输入做手算断言。

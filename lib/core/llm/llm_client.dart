@@ -20,7 +20,17 @@ class ChatMessage {
   final String content;
 }
 
-/// token 用量。estimated=true 表示厂商未返回 usage，按字符数/4 估算（docs/02 A1）。
+/// token 数估算：厂商不返回 usage 时使用（docs/02 A1）。
+/// 中日韩文字约 0.6 token/字，其余约 4 字符/token。
+int estimateTokens(String text) {
+  var wide = 0;
+  for (final unit in text.codeUnits) {
+    if (unit >= 0x2E80) wide++;
+  }
+  return (wide * 0.6 + (text.length - wide) / 4).ceil();
+}
+
+/// token 用量。estimated=true 表示厂商未返回 usage，按 [estimateTokens] 估算。
 class UsageInfo {
   const UsageInfo({
     required this.inputTokens,
@@ -50,8 +60,7 @@ class EmbeddingResult {
 }
 
 UsageInfo estimateEmbeddingUsage(List<String> texts) => UsageInfo(
-  inputTokens: (texts.fold<int>(0, (sum, text) => sum + text.length) / 4)
-      .ceil(),
+  inputTokens: estimateTokens(texts.join()),
   outputTokens: 0,
   estimated: true,
 );
@@ -81,7 +90,10 @@ class ModelInfo {
 /// LLM 调用抽象（docs/02 A1 接口）。实现类见 [OpenAiCompatLlmClient]。
 abstract class LlmClient {
   /// SSE 流式对话。onDelta 逐段回调；返回值含 usage（取最后一个带 usage 的
-  /// chunk，缺失时按字符数/4 估算并标记 estimated=true）。
+  /// chunk，缺失时按 [estimateTokens] 估算并标记 estimated=true）。
+  ///
+  /// 推理模型思考期间没有正文，会以空串回调 [onDelta] 表示仍在输出。
+  /// [onDelta] 抛出的异常会立即断开请求并原样抛给调用方，用于取消。
   Future<ChatResult> chat({
     required ProviderConfig provider,
     required String model,
@@ -119,7 +131,7 @@ class LlmException implements Exception {
   final Object? cause;
 
   @override
-  String toString() => '$runtimeType: $message';
+  String toString() => message;
 }
 
 /// 认证失败（HTTP 401/403）：Key 缺失、无效或无权限。
@@ -219,6 +231,14 @@ List<String> sseDataPayloads(String frame) {
 // OpenAI 兼容实现
 // ---------------------------------------------------------------------------
 
+/// onDelta 抛出的异常，穿过流处理的异常映射后原样还给调用方。
+class _CallbackError implements Exception {
+  _CallbackError(this.error, this.stack);
+
+  final Object error;
+  final StackTrace stack;
+}
+
 /// OpenAI 兼容协议客户端（DeepSeek/通义/豆包/智谱及任意自定义 baseUrl）。
 class OpenAiCompatLlmClient implements LlmClient, EmbeddingUsageClient {
   OpenAiCompatLlmClient({
@@ -229,7 +249,7 @@ class OpenAiCompatLlmClient implements LlmClient, EmbeddingUsageClient {
       _dio.options
         ..connectTimeout = connectTimeout
         // 流式场景下 receiveTimeout 是「相邻 chunk 间隔」超时，不是总时长。
-        ..receiveTimeout = const Duration(seconds: 60);
+        ..receiveTimeout = const Duration(seconds: 100);
     }
   }
 
@@ -253,6 +273,8 @@ class OpenAiCompatLlmClient implements LlmClient, EmbeddingUsageClient {
         for (final m in messages) {'role': m.role, 'content': m.content},
       ],
       'stream': true,
+      // 不带此项时多数厂商的流式响应没有 usage，只能估算。
+      'stream_options': {'include_usage': true},
     };
     if (temperature != null) body['temperature'] = temperature;
     if (topP != null) body['top_p'] = topP;
@@ -262,32 +284,44 @@ class OpenAiCompatLlmClient implements LlmClient, EmbeddingUsageClient {
     // validateStatus 恒真：非 2xx 也走正常返回，由本类按状态码统一映射异常
     //（流式错误响应体需要手动排水，交给 dio 转换层行为不直观）。
     Response<ResponseBody> resp;
-    try {
-      resp = await _dio.post<ResponseBody>(
-        _joinUrl(provider.baseUrl, 'chat/completions'),
-        data: body,
-        options: Options(
-          responseType: ResponseType.stream,
-          validateStatus: (_) => true,
-          headers: _authHeaders(provider),
-        ),
-      );
-    } on DioException catch (e) {
-      throw await _toLlmException(e);
-    }
-
-    final status = resp.statusCode ?? 0;
-    if (status < 200 || status >= 300) {
-      throw _httpStatusException(
-        status,
-        _errorMessage(await _drainBody(resp.data)),
-      );
+    while (true) {
+      try {
+        resp = await _dio.post<ResponseBody>(
+          _joinUrl(provider.baseUrl, 'chat/completions'),
+          data: body,
+          options: Options(
+            responseType: ResponseType.stream,
+            validateStatus: (_) => true,
+            headers: _authHeaders(provider),
+          ),
+        );
+      } on DioException catch (e) {
+        throw await _toLlmException(e);
+      }
+      final status = resp.statusCode ?? 0;
+      if (status >= 200 && status < 300) break;
+      final detail = _errorMessage(await _drainBody(resp.data));
+      // 少数兼容服务不认识 stream_options：去掉后重发一次。
+      if ((status == 400 || status == 422) &&
+          detail.contains('stream_options') &&
+          body.remove('stream_options') != null) {
+        continue;
+      }
+      throw _httpStatusException(status, detail);
     }
 
     final parser = SseFrameParser();
     final content = StringBuffer();
     UsageInfo? usage;
     String? finishReason;
+    void emit(String delta) {
+      try {
+        onDelta?.call(delta);
+      } catch (error, stack) {
+        throw _CallbackError(error, stack);
+      }
+    }
+
     try {
       await for (final frame in _sseFrames(resp.data!.stream, parser)) {
         for (final payload in sseDataPayloads(frame)) {
@@ -311,7 +345,10 @@ class OpenAiCompatLlmClient implements LlmClient, EmbeddingUsageClient {
                 final text = delta['content'];
                 if (text is String && text.isNotEmpty) {
                   content.write(text);
-                  onDelta?.call(text);
+                  emit(text);
+                } else {
+                  final thinking = delta['reasoning_content'];
+                  if (thinking is String && thinking.isNotEmpty) emit('');
                 }
               }
               final fr = choice['finish_reason'];
@@ -320,6 +357,8 @@ class OpenAiCompatLlmClient implements LlmClient, EmbeddingUsageClient {
           }
         }
       }
+    } on _CallbackError catch (e) {
+      Error.throwWithStackTrace(e.error, e.stack);
     } on DioException catch (e) {
       throw await _toLlmException(e);
     } on Exception catch (e) {
@@ -451,19 +490,12 @@ class OpenAiCompatLlmClient implements LlmClient, EmbeddingUsageClient {
   }
 
   UsageInfo _estimateUsage(String outputText, List<ChatMessage> messages) {
-    var inputChars = 0;
-    for (final m in messages) {
-      inputChars += m.content.length;
-    }
     return UsageInfo(
-      inputTokens: _estimateTokens(inputChars),
-      outputTokens: _estimateTokens(outputText.length),
+      inputTokens: estimateTokens([for (final m in messages) m.content].join()),
+      outputTokens: estimateTokens(outputText),
       estimated: true,
     );
   }
-
-  /// docs/02 A1：缺失 usage 时按字符数/4 估算。
-  static int _estimateTokens(int charCount) => (charCount / 4).ceil();
 
   static Map<String, String> _authHeaders(ProviderConfig provider) {
     if (provider.apiKey.isEmpty) return const {};

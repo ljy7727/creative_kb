@@ -5,6 +5,7 @@
 import 'package:drift/drift.dart';
 
 import '../../../core/db/database.dart';
+import '../../../core/db/like.dart';
 
 enum GlobalSearchKind {
   fragment('灵感'),
@@ -89,11 +90,6 @@ class GlobalSearchService {
   }
 
   // ---------------------------------------------------------------------------
-
-  static String escapeLike(String input) => input
-      .replaceAll(r'\', r'\\')
-      .replaceAll('%', r'\%')
-      .replaceAll('_', r'\_');
 
   static Expression<bool> _like(Expression<String> column, String token) =>
       column.like('%${escapeLike(token)}%', escapeChar: r'\');

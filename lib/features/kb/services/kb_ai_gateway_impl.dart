@@ -1,13 +1,9 @@
-import 'dart:convert';
-
-import 'package:drift/drift.dart' show Value;
-
 import '../../../core/db/database.dart';
+import '../../../core/llm/json_extract.dart';
 import '../../../core/llm/llm_client.dart';
 import '../../../core/llm/model_availability.dart';
 import '../../../core/llm/providers.dart';
 import '../../../core/storage/secure_keys.dart';
-import '../../../core/tasks/cost_estimator.dart';
 import '../../../core/tasks/usage_ledger.dart';
 import 'kb_ai_gateway.dart';
 import 'kb_embedding_config.dart';
@@ -21,7 +17,7 @@ Future<({ProviderRow provider, ModelRow model})?> pickKbChatModel(
   final candidates = await ChatModelAvailability(db).get();
   if (candidates.isEmpty) return null;
   int rank(ModelRow model) {
-    final tags = decodeTags(model.tags);
+    final tags = decodeStringList(model.tags);
     if (tags.contains('reasoning')) return 0;
     if (tags.contains('general')) return 1;
     return 2;
@@ -36,33 +32,28 @@ Future<bool> hasUsableChatModel(AppDatabase db) async {
   return (await ChatModelAvailability(db).get()).isNotEmpty;
 }
 
-List<String> decodeTags(String raw) {
-  try {
-    final decoded = jsonDecode(raw);
-    if (decoded is List) return [for (final tag in decoded) '$tag'];
-  } catch (_) {
-    // tags 损坏按空处理。
-  }
-  return const [];
-}
-
 /// 生产实现：core/llm 的 OpenAiCompatLlmClient + SecureKeys 读 Key
 /// （docs/00 D2：密文不落库，运行时解出后组装 ProviderConfig）。
 class LlmClientKbAiGateway implements KbAiGateway {
   LlmClientKbAiGateway(this._db, {LlmClient? client, SecureKeys? secureKeys})
     : _client = client ?? OpenAiCompatLlmClient(),
-      _secureKeys = secureKeys ?? SecureKeys();
+      _secureKeys = secureKeys ?? SecureKeys(),
+      _ledger = UsageLedger(_db);
 
   final AppDatabase _db;
   final LlmClient _client;
   final SecureKeys _secureKeys;
+  final UsageLedger _ledger;
 
   @override
   Future<KbAiCompletion> complete({
     required String system,
     required String user,
     double? temperature,
+    double? topP,
     int? maxTokens,
+    Map<String, dynamic>? extra,
+    void Function(String delta)? onDelta,
   }) async {
     final picked = await pickKbChatModel(_db);
     if (picked == null) {
@@ -83,7 +74,10 @@ class LlmClientKbAiGateway implements KbAiGateway {
       model: picked.model.modelId,
       messages: [ChatMessage.system(system), ChatMessage.user(user)],
       temperature: temperature,
+      topP: topP,
       maxTokens: maxTokens,
+      extra: extra,
+      onDelta: onDelta,
     );
     return KbAiCompletion(
       text: result.content,
@@ -91,7 +85,15 @@ class LlmClientKbAiGateway implements KbAiGateway {
       providerName: picked.provider.name,
       inputTokens: result.usage.inputTokens,
       outputTokens: result.usage.outputTokens,
+      truncated: result.finishReason == 'length',
     );
+  }
+
+  @override
+  Future<({String providerName, String model})?> currentModel() async {
+    final picked = await pickKbChatModel(_db);
+    if (picked == null) return null;
+    return (providerName: picked.provider.name, model: picked.model.modelId);
   }
 
   @override
@@ -111,7 +113,7 @@ class LlmClientKbAiGateway implements KbAiGateway {
     if (provider == null || (provider.keyRef ?? '').isEmpty) {
       throw const KbAiNotConfiguredException('嵌入模型厂商不存在或未配置 Key');
     }
-    final quota = await UsageLedger(_db).dailyUsage();
+    final quota = await _ledger.dailyUsage();
     if (quota.exceeded) {
       await _recordEmbeddingUsage(
         providerName: provider.name,
@@ -213,26 +215,15 @@ class LlmClientKbAiGateway implements KbAiGateway {
     required UsageInfo usage,
     required int durationMs,
     String? error,
-  }) async {
-    await _db.usageLogDao.add(
-      UsageLogsCompanion.insert(
-        module: 'kb',
-        taskType: 'kb_embed',
-        providerName: providerName,
-        model: model,
-        inputTokens: Value(usage.inputTokens),
-        outputTokens: Value(usage.outputTokens),
-        durationMs: Value(durationMs),
-        costEstimate: Value(
-          await CostEstimator(_db).estimate(
-            modelId: model,
-            inputTokens: usage.inputTokens,
-            outputTokens: usage.outputTokens,
-          ),
-        ),
-        status: status,
-        error: Value(error),
-      ),
-    );
-  }
+  }) => _ledger.record(
+    module: 'kb',
+    taskType: 'kb_embed',
+    providerName: providerName,
+    model: model,
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    durationMs: durationMs,
+    status: status,
+    error: error,
+  );
 }

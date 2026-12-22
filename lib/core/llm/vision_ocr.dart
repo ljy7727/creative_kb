@@ -2,14 +2,13 @@
 // chat/completions，content 数组含 image_url 的 base64 data URL）。
 // 兼容通义 qwen-vl 系列、智谱 glm-4v 系列等；无视觉模型时给出明确引导。
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
-import 'package:drift/drift.dart';
 
-import '../db/app_setting_keys.dart';
 import '../db/database.dart';
 import '../storage/secure_keys.dart';
-import '../tasks/cost_estimator.dart';
+import '../tasks/usage_ledger.dart';
 import 'providers.dart';
 
 /// OCR 失败（面向用户的提示）。
@@ -51,13 +50,15 @@ class VisionOcrService {
               validateStatus: (code) => code != null && code < 500,
             ),
           ),
-      _secureKeys = secureKeys ?? SecureKeys();
+      _secureKeys = secureKeys ?? SecureKeys(),
+      _ledger = UsageLedger(_db);
 
   static const maxImageBytes = 10 * 1024 * 1024;
 
   final AppDatabase _db;
   final Dio _dio;
   final SecureKeys _secureKeys;
+  final UsageLedger _ledger;
 
   /// 视觉模型识别（modelId 含 vl/vision/4v/omni，或模型 tags 含 vision）。
   static bool looksVisionModel({
@@ -94,38 +95,19 @@ class VisionOcrService {
     if (urlIssue != null) throw VisionOcrException('识别失败：$urlIssue');
 
     // 额度防护（与其它 AI 任务同语义）。
-    final settings = await _db.appSettingsDao.getAll();
-    final dailyMax = int.tryParse(
-      settings[AppSettingKeys.dailyMaxTokens] ?? '',
+    final blocked = await _ledger.blockIfExceeded(
+      module: 'fragments',
+      taskType: 'ocr',
+      providerName: picked.$1.name,
+      model: picked.$2.modelId,
     );
-    if (dailyMax != null && dailyMax > 0) {
-      final today = await _db.usageLogDao.todayTokens();
-      if (today >= dailyMax) {
-        final error = VisionOcrException(
-          '今日 token 额度已用尽（已用 $today / 上限 $dailyMax），可在设置中调整限额',
-        );
-        await _logUsage(
-          providerName: picked.$1.name,
-          model: picked.$2.modelId,
-          inputTokens: 0,
-          outputTokens: 0,
-          durationMs: 0,
-          status: UsageStatus.blocked,
-          error: error.message,
-        );
-        throw error;
-      }
-    }
-    var maxTokens = 4096;
-    final singleMax = int.tryParse(
-      settings[AppSettingKeys.singleTaskMaxTokens] ?? '',
-    );
-    if (singleMax != null && singleMax > 0 && maxTokens > singleMax) {
-      maxTokens = singleMax;
-    }
+    if (blocked != null) throw VisionOcrException(blocked);
+    final maxTokens = await _ledger.capMaxTokens(4096);
 
     final dataUrl = 'data:$mimeType;base64,${base64Encode(imageBytes)}';
     final watch = Stopwatch()..start();
+    var inputTokens = 0;
+    var outputTokens = 0;
     try {
       final response = await _dio.post<Object>(
         '${_trimBaseUrl(picked.$1.baseUrl)}/chat/completions',
@@ -155,6 +137,12 @@ class VisionOcrService {
       );
       _ensureOk(response);
       final body = response.data;
+      // 先取用量：即使没识别出文字，这次调用也已计费。
+      final usage = body is Map ? body['usage'] : null;
+      if (usage is Map) {
+        inputTokens = (usage['prompt_tokens'] as num?)?.toInt() ?? 0;
+        outputTokens = (usage['completion_tokens'] as num?)?.toInt() ?? 0;
+      }
       final choices = body is Map ? body['choices'] : null;
       final message = choices is List && choices.isNotEmpty
           ? (choices.first is Map ? (choices.first as Map)['message'] : null)
@@ -164,13 +152,6 @@ class VisionOcrService {
       if (text.isEmpty) {
         throw const VisionOcrException('未能从图片中识别出文字');
       }
-      final usage = body is Map ? body['usage'] : null;
-      final inputTokens = usage is Map
-          ? (usage['prompt_tokens'] as num?)?.toInt() ?? 0
-          : 0;
-      final outputTokens = usage is Map
-          ? (usage['completion_tokens'] as num?)?.toInt() ?? 0
-          : 0;
       await _logUsage(
         providerName: picked.$1.name,
         model: picked.$2.modelId,
@@ -190,8 +171,8 @@ class VisionOcrService {
       await _logUsage(
         providerName: picked.$1.name,
         model: picked.$2.modelId,
-        inputTokens: 0,
-        outputTokens: 0,
+        inputTokens: inputTokens,
+        outputTokens: outputTokens,
         durationMs: watch.elapsedMilliseconds,
         status: UsageStatus.error,
         error: e.message,
@@ -206,8 +187,6 @@ class VisionOcrService {
       await _logUsage(
         providerName: picked.$1.name,
         model: picked.$2.modelId,
-        inputTokens: 0,
-        outputTokens: 0,
         durationMs: watch.elapsedMilliseconds,
         status: UsageStatus.error,
         error: error,
@@ -266,33 +245,20 @@ class VisionOcrService {
   Future<void> _logUsage({
     required String providerName,
     required String model,
-    required int inputTokens,
-    required int outputTokens,
+    int inputTokens = 0,
+    int outputTokens = 0,
     required int durationMs,
     required UsageStatus status,
     String? error,
-  }) async {
-    final cost = status == UsageStatus.ok
-        ? await CostEstimator(_db).estimate(
-            modelId: model,
-            inputTokens: inputTokens,
-            outputTokens: outputTokens,
-          )
-        : null;
-    return _db.usageLogDao.add(
-      UsageLogsCompanion.insert(
-        module: 'fragments',
-        taskType: 'ocr',
-        providerName: providerName,
-        model: model,
-        presetCode: const Value('standard'),
-        inputTokens: Value(inputTokens),
-        outputTokens: Value(outputTokens),
-        costEstimate: Value(cost),
-        durationMs: Value(durationMs),
-        status: status,
-        error: Value(error),
-      ),
-    );
-  }
+  }) => _ledger.record(
+    module: 'fragments',
+    taskType: 'ocr',
+    providerName: providerName,
+    model: model,
+    inputTokens: inputTokens,
+    outputTokens: outputTokens,
+    durationMs: durationMs,
+    status: status,
+    error: error,
+  );
 }

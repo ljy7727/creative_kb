@@ -38,7 +38,7 @@ void main() {
     );
     await repository.saveNewVersion(
       promptId: promptId,
-      body: 'V2 正文',
+      body: 'V2 正文 {{主角}}',
       note: '扩写丰富',
     );
 
@@ -47,7 +47,7 @@ void main() {
 
     expect(find.text('回滚示例'), findsOneWidget);
     expect(find.text('变量（1）'), findsOneWidget);
-    expect(find.text('V2 正文'), findsOneWidget);
+    expect(find.text('V2 正文 {{主角}}'), findsOneWidget);
     expect(find.text('初始版本'), findsOneWidget);
     expect(find.text('扩写丰富'), findsOneWidget);
     // 当前版本（V2）不显示回滚，只有历史版本（V1）显示。
@@ -82,7 +82,7 @@ void main() {
     expect(prompt.body, 'V1 正文');
     final versions = await db.promptVersionsDao.byPrompt(promptId);
     expect(versions, hasLength(3));
-    expect(versions.first.note, contains('回滚自版本'));
+    expect(versions.first.note, '回滚自第 1 版');
     expect(versions.first.body, 'V1 正文');
   });
 }

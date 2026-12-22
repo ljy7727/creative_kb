@@ -7,7 +7,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/db/database.dart';
 import '../../../core/tasks/task_runner_provider.dart';
+import '../../../shared/dialogs.dart';
 import '../../../shared/empty_state.dart';
+import '../../../shared/formats.dart';
+import '../../../shared/page_parts.dart';
+import '../../../shared/tag_chip_list.dart';
 import '../../../shared/theme.dart';
 import '../../../shared/workspace_frame.dart';
 import '../models/kb_schema.dart';
@@ -97,14 +101,27 @@ class _KbEntryDetailViewState extends ConsumerState<KbEntryDetailView> {
     return controller;
   }
 
-  void _beginEdit(KbEntry entry, List<KbSchema> schemas) {
+  Future<void> _beginEdit(KbEntry entry) async {
+    final List<KbSchema> schemas;
+    try {
+      schemas = await ref.read(schemaRegistryProvider.future);
+    } catch (e) {
+      _toast('资料模板读取失败：$e');
+      return;
+    }
+    if (!mounted || _editing) return;
     _disposeEditControllers();
     final extra = decodeJsonObject(entry.extra);
-    final suggested = suggestSchemaFor(
-      schemas,
-      '${entry.entryName}\n${entry.summary}\n${entry.contentMd}',
-    );
-    final known = schemaById(schemas, suggested.id);
+    // 先看已填的字段属于哪个模板，都没填时再按内容推荐。
+    final known =
+        _guessSchema(schemas, entry) ??
+        schemaById(
+          schemas,
+          suggestSchemaFor(
+            schemas,
+            '${entry.entryName}\n${entry.summary}\n${entry.contentMd}',
+          ).id,
+        );
     _schemaId = known?.id;
     _extraCtrls = {
       for (final field in known?.fields ?? const <KbSchemaField>[])
@@ -143,7 +160,7 @@ class _KbEntryDetailViewState extends ConsumerState<KbEntryDetailView> {
     if (_saving || !_editing) return;
     final name = _nameCtrl?.text.trim() ?? '';
     if (name.isEmpty) {
-      _toast('条目名称不能为空');
+      _toast('名称不能为空');
       return;
     }
     FocusScope.of(context).unfocus();
@@ -188,7 +205,7 @@ class _KbEntryDetailViewState extends ConsumerState<KbEntryDetailView> {
           .updateEntry(updated, related: related);
       if (!mounted) return;
       _endEdit();
-      _toast(pending.isEmpty ? '已保存' : '已保存；待创建关联：${pending.join('、')}');
+      _toast(pending.isEmpty ? '已保存' : '已保存。这些关联还没有对应的资料：${pending.join('、')}');
     } catch (e) {
       _toast('保存失败：$e');
     } finally {
@@ -197,27 +214,12 @@ class _KbEntryDetailViewState extends ConsumerState<KbEntryDetailView> {
   }
 
   Future<void> _confirmDelete(KbEntry entry) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('删除条目'),
-        content: Text('确定删除「${entry.entryName}」？将连带清理其双向关联、向量数据与全文索引，不可恢复。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-            ),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+    final confirmed = await confirmDanger(
+      context,
+      title: '删除「${entry.entryName}」？',
+      message: '与其他资料的关联也会一起移除，无法恢复。',
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     try {
       await ref.read(kbEntryServiceProvider).deleteEntry(widget.entryId);
       if (!mounted) return;
@@ -237,7 +239,7 @@ class _KbEntryDetailViewState extends ConsumerState<KbEntryDetailView> {
       final config = await ref.read(embeddingConfigProvider.future);
       if (!mounted) return;
       if (config == null) {
-        _toast('请先在设置中配置 API Key 与嵌入模型');
+        _toast('请先到「设置 → 语义检索模型」选择一个模型');
         return;
       }
       // 统一经全局 TaskRunner 处理（与入库向导一致，避免重复消费任务行）。
@@ -249,16 +251,14 @@ class _KbEntryDetailViewState extends ConsumerState<KbEntryDetailView> {
         payload: {'entryId': entry.id, 'model': config.model},
       );
       final row = await runner.whenFinished(taskId);
-      _toast(row.status == QueueTaskStatus.success ? '向量化完成' : '向量化失败，可稍后重试');
+      _toast(row.status == QueueTaskStatus.success ? '已支持语义检索' : '处理失败，可以稍后重试');
     } catch (e) {
-      _toast('向量化失败：$e');
+      _toast('处理失败：$e');
     }
   }
 
   void _toast(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    if (mounted) showToast(context, message);
   }
 
   @override
@@ -266,47 +266,40 @@ class _KbEntryDetailViewState extends ConsumerState<KbEntryDetailView> {
     final db = ref.watch(kbDbProvider);
     if (db == null) {
       return WorkspaceDetail(
-        title: '条目详情',
+        title: '资料详情',
         onClose: widget.onClose,
         body: const Center(child: Text('数据库尚未初始化')),
       );
     }
-    final entriesAsync = ref.watch(kbEntriesStreamProvider);
-    if (entriesAsync.hasError && !entriesAsync.hasValue) {
+    final entryAsync = ref.watch(kbEntryByIdProvider(widget.entryId));
+    if (entryAsync.hasError && !entryAsync.hasValue) {
       return WorkspaceDetail(
-        title: '条目详情',
+        title: '资料详情',
         onClose: widget.onClose,
         body: EmptyState(
           icon: Icons.error_outline,
           title: '读取失败',
-          hint: '${entriesAsync.error}',
+          hint: '${entryAsync.error}',
           actionLabel: '重试',
-          onAction: () => ref.invalidate(kbEntriesStreamProvider),
+          onAction: () => ref.invalidate(kbEntryByIdProvider(widget.entryId)),
         ),
       );
     }
-    final entries = entriesAsync.value;
-    if (entries == null) {
+    if (!entryAsync.hasValue) {
       return WorkspaceDetail(
-        title: '条目详情',
+        title: '资料详情',
         onClose: widget.onClose,
         body: const Center(child: CircularProgressIndicator()),
       );
     }
-    KbEntry? entry;
-    for (final item in entries) {
-      if (item.id == widget.entryId) {
-        entry = item;
-        break;
-      }
-    }
+    final entry = entryAsync.value;
     if (entry == null) {
       return WorkspaceDetail(
-        title: '条目详情',
+        title: '资料详情',
         onClose: widget.onClose,
         body: EmptyState(
-          icon: Icons.person_off_outlined,
-          title: '条目不存在',
+          icon: Icons.search_off,
+          title: '资料不存在',
           hint: '可能已被删除。',
           actionLabel: '返回',
           onAction: widget.onClose ?? () => Navigator.of(context).pop(),
@@ -350,15 +343,15 @@ class _KbEntryDetailViewState extends ConsumerState<KbEntryDetailView> {
             ),
           )
         : _ViewBody(entry: current, onVectorize: () => _vectorizeNow(current));
-    return WorkspaceDetail(
-      title: _editing ? '编辑条目' : current.entryName,
+    final detail = WorkspaceDetail(
+      title: _editing ? '编辑资料' : current.entryName,
       onClose: widget.onClose,
       actions: [
         if (!_editing) ...[
           IconButton(
             tooltip: '编辑',
             icon: const Icon(Icons.edit_outlined),
-            onPressed: () => _beginEdit(current, schemas),
+            onPressed: () => _beginEdit(current),
           ),
           IconButton(
             tooltip: '删除',
@@ -381,12 +374,22 @@ class _KbEntryDetailViewState extends ConsumerState<KbEntryDetailView> {
       ],
       body: body,
     );
+    // 分栏里切换条目由列表页负责询问，独立页面由返回拦截负责。
+    if (widget.onClose != null) return detail;
+    return UnsavedGuard(
+      isDirty: () => _editing && _dirty && !_saving,
+      label: '资料',
+      child: detail,
+    );
   }
 
   Future<void> _pickCategory() async {
     final categories =
         ref.read(kbCategoriesStreamProvider).value ?? const <KbCategory>[];
-    if (!mounted) return;
+    if (categories.isEmpty) {
+      _toast('还没有分类，直接输入名称就会自动创建');
+      return;
+    }
     final picked = await showModalBottomSheet<String>(
       context: context,
       builder: (sheetContext) => SafeArea(
@@ -484,191 +487,155 @@ class _ViewBodyState extends ConsumerState<_ViewBody> {
     final extra = decodeJsonObject(entry.extra);
     final vectorizedFuture = _vectorFutureFor(entry.id, _reloadTick);
 
-    return SingleChildScrollView(
-      padding: AppTheme.scrollPadding(context),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _HeaderCard(entry: entry),
-          if (entry.summary.isNotEmpty) ...[
-            const SizedBox(height: AppTheme.panelGap),
-            KbSectionCard(title: '概述', child: Text(entry.summary)),
-          ],
-          if (entry.contentMd.isNotEmpty) ...[
-            const SizedBox(height: AppTheme.panelGap),
-            KbSectionCard(
-              title: '正文',
-              child: MarkdownBody(data: entry.contentMd),
-            ),
-          ],
-          if (extra.isNotEmpty) ...[
-            const SizedBox(height: AppTheme.panelGap),
-            KbSectionCard(
-              title: '扩展字段',
-              child: _ExtraTable(extra: extra, schema: schema),
-            ),
-          ],
-          const SizedBox(height: AppTheme.panelGap),
-          KbSectionCard(
-            title: '双向关联',
-            trailing: IconButton(
-              tooltip: '刷新',
-              icon: const Icon(Icons.refresh, size: 18),
-              onPressed: () => setState(() {
-                _reloadTick++;
-                _reloadRelated();
-              }),
-            ),
-            child: FutureBuilder<List<KbEntry>>(
-              key: ValueKey('related_${entry.id}_$_reloadTick'),
-              future: _relatedFuture,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done) {
-                  return const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(AppTheme.controlGap),
-                      child: SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    ),
-                  );
-                }
-                final linked = snapshot.data ?? const <KbEntry>[];
-                final linkedNames = linked.map((e) => e.entryName).toSet();
-                final pending = decodeStringList(entry.related)
-                    .where(
-                      (n) => n.trim().isNotEmpty && !linkedNames.contains(n),
-                    )
-                    .toSet()
-                    .toList();
-                return RelatedEntriesChips(
-                  linked: linked,
-                  pendingNames: pending,
-                  onNavigate: (target) => navigateToKbEntry(context, target.id),
-                );
-              },
-            ),
+    return PageBody(
+      children: [
+        _Header(entry: entry),
+        if (entry.summary.isNotEmpty)
+          PageSection(title: '概述', child: SelectableText(entry.summary)),
+        if (entry.contentMd.isNotEmpty)
+          PageSection(
+            title: '正文',
+            child: MarkdownBody(data: entry.contentMd, selectable: true),
           ),
-          const SizedBox(height: AppTheme.panelGap),
-          KbSectionCard(
-            title: '语义向量',
-            child: FutureBuilder<EntryEmbedding?>(
-              key: ValueKey('vec_${entry.id}_$_reloadTick'),
-              future: vectorizedFuture,
-              builder: (context, snapshot) {
-                final configAsync = ref.watch(embeddingConfigProvider);
-                if (configAsync.isLoading) {
-                  return const Text('正在读取嵌入模型配置……');
-                }
-                if (configAsync.hasError) {
-                  return Wrap(
-                    spacing: AppTheme.controlGap,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      const Text('嵌入模型配置加载失败'),
-                      TextButton(
-                        onPressed: () =>
-                            ref.invalidate(embeddingConfigProvider),
-                        child: const Text('重试配置'),
-                      ),
-                    ],
-                  );
-                }
-                final config = configAsync.value;
-                if (config == null) {
-                  return Text(
-                    '未配置嵌入模型，跳过向量化；配置后条目可向量化并参与语义检索。',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  );
-                }
-                final row = snapshot.data;
-                if (snapshot.connectionState == ConnectionState.done &&
-                    row != null &&
-                    row.model == config.model) {
-                  return Row(
-                    children: [
-                      Icon(
-                        Icons.check_circle,
-                        size: 16,
-                        color: AppTheme.success(context),
-                      ),
-                      const SizedBox(width: AppTheme.smallGap),
-                      const Expanded(child: Text('已向量化，可参与语义检索')),
-                    ],
-                  );
-                }
+        if (extra.isNotEmpty)
+          PageSection(
+            title: schema?.name ?? '其他字段',
+            child: _ExtraTable(extra: extra, schema: schema),
+          ),
+        PageSection(
+          title: '关联资料',
+          child: FutureBuilder<List<KbEntry>>(
+            key: ValueKey('related_${entry.id}_$_reloadTick'),
+            future: _relatedFuture,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(AppTheme.controlGap),
+                    child: SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ),
+                );
+              }
+              final linked = snapshot.data ?? const <KbEntry>[];
+              final linkedNames = linked.map((e) => e.entryName).toSet();
+              final pending = decodeStringList(entry.related)
+                  .where((n) => n.trim().isNotEmpty && !linkedNames.contains(n))
+                  .toSet()
+                  .toList();
+              return RelatedEntriesChips(
+                linked: linked,
+                pendingNames: pending,
+                onNavigate: (target) => navigateToKbEntry(context, target.id),
+              );
+            },
+          ),
+        ),
+        PageSection(
+          title: '语义检索',
+          child: FutureBuilder<EntryEmbedding?>(
+            key: ValueKey('vec_${entry.id}_$_reloadTick'),
+            future: vectorizedFuture,
+            builder: (context, snapshot) {
+              final configAsync = ref.watch(embeddingConfigProvider);
+              if (configAsync.isLoading) {
+                return const Text('正在读取设置…');
+              }
+              if (configAsync.hasError) {
                 return Wrap(
-                  spacing: AppTheme.panelGap,
-                  runSpacing: AppTheme.smallGap,
+                  spacing: AppTheme.controlGap,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Container(
-                      padding: AppTheme.badgePadding,
-                      decoration: BoxDecoration(
-                        color: AppTheme.warning(context)
-                            .withValues(alpha: 0.12),
-                        borderRadius: AppTheme.pillCorners,
-                      ),
-                      child: Text(
-                        '未向量化',
-                        style: Theme.of(context).textTheme.labelSmall
-                            ?.copyWith(color: AppTheme.warning(context)),
-                      ),
-                    ),
-                    TextButton.icon(
-                      onPressed: _vectorizing
-                          ? null
-                          : () async {
-                              setState(() => _vectorizing = true);
-                              try {
-                                await widget.onVectorize();
-                              } finally {
-                                if (mounted) {
-                                  setState(() {
-                                    _vectorizing = false;
-                                    _reloadTick++;
-                                  });
-                                }
-                              }
-                            },
-                      icon: const Icon(Icons.cloud_upload_outlined, size: 16),
-                      label: Text(_vectorizing ? '正在向量化' : '立即向量化'),
+                    const Text('设置读取失败'),
+                    TextButton(
+                      onPressed: () => ref.invalidate(embeddingConfigProvider),
+                      child: const Text('重试'),
                     ),
                   ],
                 );
-              },
-            ),
+              }
+              final config = configAsync.value;
+              if (config == null) {
+                return Text(
+                  '还没有选择语义检索模型。选好后，这条资料就能按意思搜到。',
+                  style: Theme.of(context).textTheme.bodySmall,
+                );
+              }
+              final row = snapshot.data;
+              if (snapshot.connectionState == ConnectionState.done &&
+                  row != null &&
+                  row.model == config.model) {
+                return Row(
+                  children: [
+                    Icon(
+                      Icons.check_circle,
+                      size: 16,
+                      color: AppTheme.success(context),
+                    ),
+                    const SizedBox(width: AppTheme.smallGap),
+                    const Expanded(child: Text('可以按意思搜到这条资料')),
+                  ],
+                );
+              }
+              return Wrap(
+                spacing: AppTheme.panelGap,
+                runSpacing: AppTheme.smallGap,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  const Text('这条资料还只能按关键词搜到'),
+                  TextButton.icon(
+                    onPressed: _vectorizing
+                        ? null
+                        : () async {
+                            setState(() => _vectorizing = true);
+                            try {
+                              await widget.onVectorize();
+                            } finally {
+                              if (mounted) {
+                                setState(() {
+                                  _vectorizing = false;
+                                  _reloadTick++;
+                                });
+                              }
+                            }
+                          },
+                    icon: const Icon(Icons.auto_awesome_outlined, size: 16),
+                    label: Text(_vectorizing ? '正在处理…' : '加入语义检索'),
+                  ),
+                ],
+              );
+            },
           ),
-          const SizedBox(height: AppTheme.largeGap),
-        ],
-      ),
+        ),
+      ],
     );
-  }
-
-  /// 按扩展字段 key 覆盖度推断条目适用的 Schema（kb_entries 不存 schema 列）。
-  static KbSchema? _guessSchema(List<KbSchema> schemas, KbEntry entry) {
-    if (schemas.isEmpty) return null;
-    final extra = decodeJsonObject(entry.extra);
-    KbSchema? best;
-    var bestHits = -1;
-    for (final schema in schemas) {
-      var hits = 0;
-      for (final field in schema.fields) {
-        if (extra.containsKey(field.key)) hits++;
-      }
-      if (hits > bestHits) {
-        best = schema;
-        bestHits = hits;
-      }
-    }
-    return bestHits > 0 ? best : null;
   }
 }
 
-class _HeaderCard extends StatelessWidget {
-  const _HeaderCard({required this.entry});
+/// 按扩展字段 key 覆盖度推断条目适用的 Schema（kb_entries 不存 schema 列）。
+KbSchema? _guessSchema(List<KbSchema> schemas, KbEntry entry) {
+  if (schemas.isEmpty) return null;
+  final extra = decodeJsonObject(entry.extra);
+  KbSchema? best;
+  var bestHits = -1;
+  for (final schema in schemas) {
+    var hits = 0;
+    for (final field in schema.fields) {
+      if (extra.containsKey(field.key)) hits++;
+    }
+    if (hits > bestHits) {
+      best = schema;
+      bestHits = hits;
+    }
+  }
+  return bestHits > 0 ? best : null;
+}
+
+class _Header extends StatelessWidget {
+  const _Header({required this.entry});
 
   final KbEntry entry;
 
@@ -676,82 +643,24 @@ class _HeaderCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tags = decodeStringList(entry.tags);
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: AppTheme.pagePadding,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(entry.entryName, style: theme.textTheme.headlineSmall),
-            const SizedBox(height: AppTheme.controlGap),
-            Wrap(
-              spacing: AppTheme.controlGap,
-              runSpacing: AppTheme.smallGap,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                InputChip(
-                  avatar: const Icon(Icons.folder_outlined, size: 16),
-                  label: Text(entry.categoryPath),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: null,
-                ),
-                CredibilityBadge(credibility: entry.credibility),
-                if (entry.source != null)
-                  Text('来源：${entry.source}', style: theme.textTheme.labelSmall),
-              ],
-            ),
-            if (tags.isNotEmpty) ...[
-              const SizedBox(height: AppTheme.controlGap),
-              Text('标签：${tags.join(' · ')}', style: theme.textTheme.bodySmall),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 详情/向导共用的分组卡片。
-class KbSectionCard extends StatelessWidget {
-  const KbSectionCard({
-    super.key,
-    required this.title,
-    required this.child,
-    this.trailing,
-  });
-
-  final String title;
-  final Widget child;
-  final Widget? trailing;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: AppTheme.pagePadding,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    title,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-                ?trailing,
-              ],
-            ),
-            const SizedBox(height: AppTheme.panelGap),
-            child,
-          ],
-        ),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppTheme.gutter),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: AppTheme.controlGap,
+        children: [
+          Text(
+            [
+              entry.categoryPath,
+              if (entry.source?.isNotEmpty ?? false) '来源：${entry.source}',
+              '更新于 ${friendlyTime(entry.updatedAt)}',
+            ].join(' · '),
+            style: theme.textTheme.bodySmall,
+          ),
+          if (entry.credibility != null)
+            CredibilityBadge(credibility: entry.credibility),
+          if (tags.isNotEmpty) TagChipList(tags: tags),
+        ],
       ),
     );
   }
@@ -842,142 +751,123 @@ class _EditForm extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      padding: AppTheme.scrollPadding(context),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TextFormField(
-            controller: nameCtrl,
-            onChanged: (_) => onDirty(),
-            decoration: const InputDecoration(
-              labelText: '条目名称',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: AppTheme.panelGap),
-          Row(
-            children: [
-              Expanded(
-                child: TextFormField(
-                  controller: categoryCtrl,
-                  onChanged: (_) => onDirty(),
-                  decoration: const InputDecoration(
-                    labelText: '分类路径（不存在将自动创建）',
-                    border: OutlineInputBorder(),
-                  ),
+    return PageBody(
+      children: [
+        TextFormField(
+          controller: nameCtrl,
+          onChanged: (_) => onDirty(),
+          decoration: const InputDecoration(labelText: '名称'),
+        ),
+        const SizedBox(height: AppTheme.panelGap),
+        Row(
+          children: [
+            Expanded(
+              child: TextFormField(
+                controller: categoryCtrl,
+                onChanged: (_) => onDirty(),
+                decoration: const InputDecoration(
+                  labelText: '分类',
+                  helperText: '没有的分类会自动创建，用 / 表示下一级',
                 ),
               ),
-              IconButton(
-                tooltip: '选择已有分类',
-                onPressed: onPickCategory,
-                icon: const Icon(Icons.account_tree_outlined),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppTheme.panelGap),
-          DropdownButtonFormField<String>(
-            isExpanded: true,
-            initialValue: schemaId,
-            decoration: const InputDecoration(
-              labelText: '适用 Schema（决定校验与扩展字段）',
-              border: OutlineInputBorder(),
             ),
-            items: [
-              for (final s in schemas)
-                DropdownMenuItem(
-                  value: s.id,
-                  child: Text(
-                    '${s.name}（${s.id}）',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-            ],
-            onChanged: onSchemaChanged,
-          ),
-          const SizedBox(height: AppTheme.panelGap),
-          TextFormField(
-            controller: summaryCtrl,
-            onChanged: (_) => onDirty(),
-            maxLines: 2,
-            decoration: const InputDecoration(
-              labelText: '概述',
-              border: OutlineInputBorder(),
+            IconButton(
+              tooltip: '选择已有分类',
+              onPressed: onPickCategory,
+              icon: const Icon(Icons.account_tree_outlined),
             ),
-          ),
-          const SizedBox(height: AppTheme.panelGap),
-          TextFormField(
-            controller: contentCtrl,
-            onChanged: (_) => onDirty(),
-            maxLines: 10,
-            decoration: const InputDecoration(
-              labelText: '正文（Markdown）',
-              alignLabelWithHint: true,
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: AppTheme.panelGap),
-          TextFormField(
-            controller: tagsCtrl,
-            onChanged: (_) => onDirty(),
-            decoration: const InputDecoration(
-              labelText: '标签（中文逗号分隔）',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: AppTheme.panelGap),
-          TextFormField(
-            controller: relatedCtrl,
-            onChanged: (_) => onDirty(),
-            decoration: const InputDecoration(
-              labelText: '关联条目（名称，逗号分隔；未匹配的显示为待创建）',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: AppTheme.panelGap),
-          DropdownButtonFormField<Credibility?>(
-            initialValue: credibility,
-            decoration: const InputDecoration(
-              labelText: '可信度',
-              border: OutlineInputBorder(),
-            ),
-            items: const [
-              DropdownMenuItem<Credibility?>(value: null, child: Text('未标注')),
-              DropdownMenuItem<Credibility?>(
-                value: Credibility.high,
-                child: Text('高'),
-              ),
-              DropdownMenuItem<Credibility?>(
-                value: Credibility.mid,
-                child: Text('中'),
-              ),
-              DropdownMenuItem<Credibility?>(
-                value: Credibility.low,
-                child: Text('低'),
-              ),
-            ],
-            onChanged: onCredibilityChanged,
-          ),
-          if (schema != null && schema!.fields.isNotEmpty) ...[
-            const SizedBox(height: AppTheme.sectionGap),
-            Text(
-              '扩展字段（${schema!.name}）',
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
-            const SizedBox(height: AppTheme.controlGap),
-            for (final field in schema!.fields)
-              Padding(
-                padding: const EdgeInsets.only(bottom: AppTheme.panelGap),
-                child: KbSchemaFieldEditor(
-                  field: field,
-                  controller: extraCtrls[field.key],
+          ],
+        ),
+        const SizedBox(height: AppTheme.panelGap),
+        DropdownButtonFormField<String>(
+          style: Theme.of(context).textTheme.bodyMedium,
+          isExpanded: true,
+          initialValue: schemaId,
+          decoration: const InputDecoration(labelText: '资料模板'),
+          items: [
+            for (final s in schemas)
+              DropdownMenuItem(
+                value: s.id,
+                child: Text(
+                  s.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
           ],
-          const SizedBox(height: AppTheme.gutter),
+          onChanged: onSchemaChanged,
+        ),
+        const SizedBox(height: AppTheme.panelGap),
+        TextFormField(
+          controller: summaryCtrl,
+          onChanged: (_) => onDirty(),
+          minLines: 2,
+          maxLines: 5,
+          decoration: const InputDecoration(labelText: '概述'),
+        ),
+        const SizedBox(height: AppTheme.panelGap),
+        TextFormField(
+          controller: contentCtrl,
+          onChanged: (_) => onDirty(),
+          minLines: 8,
+          maxLines: 24,
+          decoration: const InputDecoration(
+            labelText: '正文',
+            alignLabelWithHint: true,
+          ),
+        ),
+        const SizedBox(height: AppTheme.panelGap),
+        TextFormField(
+          controller: tagsCtrl,
+          onChanged: (_) => onDirty(),
+          decoration: const InputDecoration(labelText: '标签（用逗号隔开）'),
+        ),
+        const SizedBox(height: AppTheme.panelGap),
+        TextFormField(
+          controller: relatedCtrl,
+          onChanged: (_) => onDirty(),
+          decoration: const InputDecoration(labelText: '关联资料（填名称，用逗号隔开）'),
+        ),
+        const SizedBox(height: AppTheme.panelGap),
+        DropdownButtonFormField<Credibility?>(
+          style: Theme.of(context).textTheme.bodyMedium,
+          isExpanded: true,
+          initialValue: credibility,
+          decoration: const InputDecoration(labelText: '可信度'),
+          items: const [
+            DropdownMenuItem<Credibility?>(value: null, child: Text('未标注')),
+            DropdownMenuItem<Credibility?>(
+              value: Credibility.high,
+              child: Text('高'),
+            ),
+            DropdownMenuItem<Credibility?>(
+              value: Credibility.mid,
+              child: Text('中'),
+            ),
+            DropdownMenuItem<Credibility?>(
+              value: Credibility.low,
+              child: Text('低'),
+            ),
+          ],
+          onChanged: onCredibilityChanged,
+        ),
+        if (schema != null && schema!.fields.isNotEmpty) ...[
+          const SizedBox(height: AppTheme.sectionGap),
+          Text(
+            '${schema!.name}的字段',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          const SizedBox(height: AppTheme.controlGap),
+          for (final field in schema!.fields)
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppTheme.panelGap),
+              child: KbSchemaFieldEditor(
+                field: field,
+                controller: extraCtrls[field.key],
+              ),
+            ),
         ],
-      ),
+      ],
     );
   }
 }

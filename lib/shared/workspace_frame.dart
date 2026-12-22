@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'breakpoints.dart';
 import 'empty_state.dart';
+import 'record_tile.dart';
 import 'theme.dart';
 
 /// 单栏时页头和搜索随列表滚动。分栏时列表和详情独立滚动。
@@ -41,7 +42,16 @@ class MasterDetailLayout extends StatelessWidget {
         if (!split && keepEditor && detail != null) return detail!;
         final panes = split || sidebar != null;
         final fixedFilters = panes && constraints.maxHeight >= 480;
-        final tools = Padding(padding: AppTheme.toolbarPadding, child: filters);
+        final gutter = panes
+            ? AppTheme.sectionGap
+            : AppBreakpoints.gutter(context, width);
+        final tools = Padding(
+          padding: AppTheme.toolbarPadding.copyWith(
+            left: gutter,
+            right: gutter,
+          ),
+          child: filters,
+        );
         final scroll = CustomScrollView(
           primary: false,
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -52,41 +62,47 @@ class MasterDetailLayout extends StatelessWidget {
               SliverFillRemaining(hasScrollBody: false, child: empty)
             else
               SliverPadding(
-                padding: AppTheme.listPadding.copyWith(
-                  bottom:
-                      AppTheme.gutter + MediaQuery.viewInsetsOf(context).bottom,
+                padding: EdgeInsets.fromLTRB(
+                  panes ? AppTheme.controlGap : gutter,
+                  0,
+                  panes ? AppTheme.controlGap : gutter,
+                  AppTheme.gutter + MediaQuery.viewInsetsOf(context).bottom,
                 ),
                 sliver: SliverList.separated(
                   itemCount: itemCount,
                   itemBuilder: itemBuilder,
-                  separatorBuilder: (_, _) =>
-                      const SizedBox(height: AppTheme.controlGap),
+                  separatorBuilder: (_, _) => SizedBox(
+                    height: panes ? AppTheme.tinyGap : AppTheme.controlGap,
+                  ),
                 ),
               ),
           ],
         );
         if (!panes) return scroll;
         final scheme = Theme.of(context).colorScheme;
-        final list = fixedFilters
-            ? Column(
-                children: [
-                  tools,
-                  Expanded(child: scroll),
-                ],
-              )
-            : scroll;
+        final list = RecordListStyle(
+          flat: true,
+          child: fixedFilters
+              ? Column(
+                  children: [
+                    tools,
+                    Expanded(child: scroll),
+                  ],
+                )
+              : scroll,
+        );
         final sidebarWidth = sidebar == null
             ? 0.0
             : split
-            ? (width * 0.19).clamp(172.0, 220.0).toDouble()
+            ? (width * 0.19).clamp(176.0, 212.0).toDouble()
             : 200.0;
         final available = (width - sidebarWidth - AppTheme.largeGap).clamp(
           0.0,
           double.infinity,
         );
         final preferred = sidebar == null
-            ? (available * 0.4).clamp(320.0, listWidth).toDouble()
-            : (available * 0.43).clamp(296.0, 420.0).toDouble();
+            ? (available * 0.36).clamp(300.0, listWidth).toDouble()
+            : (available * 0.38).clamp(288.0, 360.0).toDouble();
         return Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(
@@ -99,10 +115,10 @@ class MasterDetailLayout extends StatelessWidget {
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(
-                      AppTheme.sectionGap,
+                      AppTheme.gutter,
                       0,
-                      AppTheme.sectionGap,
-                      AppTheme.sectionGap,
+                      AppTheme.gutter,
+                      AppTheme.inset,
                     ),
                     child: Material(
                       shape: RoundedRectangleBorder(
@@ -124,16 +140,13 @@ class MasterDetailLayout extends StatelessWidget {
                             SizedBox(width: preferred, child: list),
                             const VerticalDivider(width: 1),
                             Expanded(
-                              child: ColoredBox(
-                                color: scheme.surfaceContainerLow,
-                                child:
-                                    detail ??
-                                    EmptyState(
-                                      compact: true,
-                                      icon: Icons.touch_app_outlined,
-                                      title: prompt,
-                                    ),
-                              ),
+                              child:
+                                  detail ??
+                                  EmptyState(
+                                    compact: true,
+                                    icon: Icons.touch_app_outlined,
+                                    title: prompt,
+                                  ),
                             ),
                           ],
                         ],
@@ -150,7 +163,8 @@ class MasterDetailLayout extends StatelessWidget {
   }
 }
 
-/// 路由与嵌入视图共用操作栏，嵌入时关闭按钮只清空选择。
+/// 路由与嵌入视图共用操作栏。分栏时列表始终可见，不需要关闭按钮；
+/// 窗口调窄、编辑中的详情独占页面时才显示。
 class WorkspaceDetail extends StatelessWidget {
   const WorkspaceDetail({
     super.key,
@@ -172,18 +186,13 @@ class WorkspaceDetail extends StatelessWidget {
     final bar = AppBar(
       primary: !embedded,
       automaticallyImplyLeading: !embedded,
-      backgroundColor: embedded
-          ? Theme.of(context).colorScheme.surfaceContainerLow
-          : null,
-      title: Text(
-        title,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: embedded ? Theme.of(context).textTheme.titleMedium : null,
-      ),
+      backgroundColor: embedded ? Theme.of(context).colorScheme.surface : null,
+      title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      actionsPadding: const EdgeInsets.only(right: AppTheme.controlGap),
       actions: [
         ...actions,
-        if (embedded)
+        if (embedded &&
+            AppBreakpoints.shellWidth(context, 0) < AppBreakpoints.workspaceMin)
           IconButton(
             tooltip: '关闭详情',
             onPressed: onClose,
@@ -201,7 +210,10 @@ class WorkspaceDetail extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(height: kToolbarHeight, child: bar),
+        SizedBox(
+          height: Theme.of(context).appBarTheme.toolbarHeight,
+          child: bar,
+        ),
         const Divider(height: 1),
         Expanded(child: body),
       ],
@@ -280,7 +292,21 @@ class FilterChipRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      child: Row(spacing: AppTheme.controlGap, children: children),
+      child: Row(spacing: 6, children: children),
     );
   }
+}
+
+/// 分栏时右侧该显示哪一条：没有选择就取第一条；当前条目被筛选条件排除时
+/// 改为第一条命中的，避免右侧内容和列表对不上。
+///
+/// 刚新建、列表还没刷新到的条目不在 [all] 里，保持选中。
+int? followSelection(
+  int? selected, {
+  required Iterable<int> all,
+  required Iterable<int> visible,
+}) {
+  if (visible.isEmpty) return selected;
+  final filteredOut = all.contains(selected) && !visible.contains(selected);
+  return selected == null || filteredOut ? visible.first : selected;
 }

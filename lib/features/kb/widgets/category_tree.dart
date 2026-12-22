@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../shared/record_tile.dart';
+
 /// 分类树节点（path 形如「仙侠设定/势力宗门」，docs/01 第三节）。
 class CategoryNode {
   CategoryNode({required this.label, required this.path});
@@ -61,8 +63,8 @@ bool inCategorySubtree(String entryCategoryPath, String selectedPath) {
       entryCategoryPath.startsWith('$selectedPath/');
 }
 
-/// 可折叠分类树（选中高亮；含每类计数，docs/02 D4）。
-class CategoryTreeView extends StatelessWidget {
+/// 可折叠分类树：点名称按该类（含子类）筛选，点箭头展开（docs/02 D4）。
+class CategoryTreeView extends StatefulWidget {
   const CategoryTreeView({
     super.key,
     required this.nodes,
@@ -77,64 +79,59 @@ class CategoryTreeView extends StatelessWidget {
   final ValueChanged<String?>? onSelect;
 
   @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [for (final node in nodes) _tile(context, node)],
-    );
+  State<CategoryTreeView> createState() => _CategoryTreeViewState();
+}
+
+class _CategoryTreeViewState extends State<CategoryTreeView> {
+  /// 用户手动改过的展开状态；其余节点默认展开第一层。
+  final _toggled = <String, bool>{};
+
+  bool _expanded(CategoryNode node, int depth) {
+    final selected = widget.selectedPath;
+    return _toggled[node.path] ??
+        (depth == 0 ||
+            (selected != null && inCategorySubtree(selected, node.path)));
   }
 
-  Widget _tile(BuildContext context, CategoryNode node) {
-    final theme = Theme.of(context);
-    final selected = selectedPath == node.path;
-    final count = node.totalCount(directCounts);
-    final title = Row(
-      children: [
-        Expanded(
-          child: Text(
-            node.label,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontWeight: selected ? FontWeight.bold : null,
-              color: selected ? theme.colorScheme.primary : null,
-            ),
-          ),
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [for (final node in widget.nodes) ..._rows(node, 0)],
+  );
+
+  List<Widget> _rows(CategoryNode node, int depth) {
+    final expanded = node.children.isNotEmpty && _expanded(node, depth);
+    return [
+      SideNavTile(
+        key: ValueKey('category-${node.path}'),
+        label: node.label,
+        count: node.totalCount(widget.directCounts),
+        indent: depth * 16,
+        selected: widget.selectedPath == node.path,
+        onTap: widget.onSelect == null
+            ? null
+            : () => widget.onSelect!(node.path),
+        leading: SizedBox(
+          width: 28,
+          child: node.children.isEmpty
+              ? null
+              : Align(
+                  alignment: Alignment.centerLeft,
+                  child: InkResponse(
+                    radius: 16,
+                    onTap: () =>
+                        setState(() => _toggled[node.path] = !expanded),
+                    child: Icon(
+                      expanded ? Icons.expand_more : Icons.chevron_right,
+                      size: 20,
+                      semanticLabel: '${expanded ? '收起' : '展开'}${node.label}',
+                    ),
+                  ),
+                ),
         ),
-        Text('$count', style: theme.textTheme.labelSmall),
-      ],
-    );
-    if (node.children.isEmpty) {
-      return ListTile(
-        dense: true,
-        visualDensity: VisualDensity.compact,
-        selected: selected,
-        title: title,
-        onTap: onSelect == null ? null : () => onSelect!(node.path),
-      );
-    }
-    return ExpansionTile(
-      dense: true,
-      visualDensity: VisualDensity.compact,
-      tilePadding: const EdgeInsets.symmetric(horizontal: 12),
-      childrenPadding: const EdgeInsets.only(left: 14),
-      initiallyExpanded:
-          selectedPath != null && inCategorySubtree(selectedPath!, node.path),
-      title: title,
-      children: [
-        ListTile(
-          dense: true,
-          selected: selected,
-          title: Text('全部${node.label}'),
-          trailing: Text('$count', style: theme.textTheme.labelSmall),
-          onTap: onSelect == null ? null : () => onSelect!(node.path),
-        ),
-        CategoryTreeView(
-          nodes: node.children,
-          directCounts: directCounts,
-          selectedPath: selectedPath,
-          onSelect: onSelect,
-        ),
-      ],
-    );
+      ),
+      if (expanded)
+        for (final child in node.children) ..._rows(child, depth + 1),
+    ];
   }
 }

@@ -8,8 +8,16 @@ abstract class KbAiGateway {
     required String system,
     required String user,
     double? temperature,
+    double? topP,
     int? maxTokens,
+    Map<String, dynamic>? extra,
+
+    /// 收到流式片段时回调；抛出异常即断开请求（用于取消）。
+    void Function(String delta)? onDelta,
   });
+
+  /// 当前会选用的模型；取消时用于记账归属，未配置返回 null。
+  Future<({String providerName, String model})?> currentModel();
 
   /// 文本向量化（docs/02 A1 embed 语义）。
   Future<List<double>> embed({required String model, required String text});
@@ -22,6 +30,7 @@ class KbAiCompletion {
     this.providerName = '',
     this.inputTokens = 0,
     this.outputTokens = 0,
+    this.truncated = false,
   });
 
   final String text;
@@ -29,6 +38,9 @@ class KbAiCompletion {
   final String providerName;
   final int inputTokens;
   final int outputTokens;
+
+  /// 输出因达到 max_tokens 被截断。
+  final bool truncated;
 }
 
 /// 额度防护拦截（docs/02 A5 / docs/01 第三节）。

@@ -4,6 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/db/database.dart';
 import '../../../core/search/hybrid_search.dart';
 import '../../../shared/empty_state.dart';
+import '../../../shared/page_parts.dart';
+import '../../../shared/record_tile.dart';
+import '../../../shared/theme.dart';
 import '../providers/kb_providers.dart';
 import '../widgets/category_tree.dart';
 import '../widgets/kb_widgets.dart';
@@ -38,6 +41,8 @@ class _KbSearchPageState extends ConsumerState<KbSearchPage> {
       _selectedCategory = path;
       _resetResults();
     });
+    // 已经输入关键词时，换分类后直接给出新结果。
+    if (_queryController.text.trim().isNotEmpty) _runSearch();
   }
 
   @override
@@ -70,7 +75,7 @@ class _KbSearchPageState extends ConsumerState<KbSearchPage> {
           );
         }
       } catch (_) {
-        configNotice = '嵌入配置暂时不可用，已使用本地关键词检索。';
+        configNotice = '语义检索暂时不可用，已使用本地关键词检索。';
       }
       if (!mounted || revision != _queryRevision) return;
       final service = ref.read(hybridSearchServiceProvider);
@@ -108,7 +113,7 @@ class _KbSearchPageState extends ConsumerState<KbSearchPage> {
     final showTree = (tree.isNotEmpty || counts.isNotEmpty);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('资料检索')),
+      appBar: AppBar(title: const Text('搜索资料')),
       body: LayoutBuilder(
         builder: (context, constraints) {
           final wide = constraints.maxWidth >= 900;
@@ -121,6 +126,7 @@ class _KbSearchPageState extends ConsumerState<KbSearchPage> {
                   searching: _searching,
                   onSubmit: _runSearch,
                   onChanged: (_) => setState(_resetResults),
+                  selectedCategory: _selectedCategory,
                   onPickCategory: showTree
                       ? () => _showCategorySheet(context, nodes, counts)
                       : null,
@@ -146,15 +152,13 @@ class _KbSearchPageState extends ConsumerState<KbSearchPage> {
                   children: [
                     if (showTree) ...[
                       SizedBox(
-                        width: 280,
+                        width: 240,
                         child: ListView(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          padding: const EdgeInsets.all(AppTheme.controlGap),
                           children: [
-                            ListTile(
-                              dense: true,
-                              visualDensity: VisualDensity.compact,
+                            SideNavTile(
+                              label: '全部分类',
                               selected: _selectedCategory == null,
-                              title: const Text('全部分类'),
                               onTap: () => _selectCategory(null),
                             ),
                             CategoryTreeView(
@@ -182,13 +186,9 @@ class _KbSearchPageState extends ConsumerState<KbSearchPage> {
   Widget _buildNotice() {
     final notice = _result?.notice;
     if (notice == null) return const SizedBox.shrink();
-    return Material(
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      child: ListTile(
-        dense: true,
-        leading: const Icon(Icons.info_outline, size: 18),
-        title: Text(notice, style: Theme.of(context).textTheme.bodySmall),
-      ),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: NoticeBar(notice),
     );
   }
 
@@ -217,30 +217,21 @@ class _KbSearchPageState extends ConsumerState<KbSearchPage> {
       if (entries.isEmpty) {
         return const EmptyState(
           icon: Icons.search,
-          title: '输入关键词开始检索',
-          hint: '支持关键词命中名称/摘要/正文；配置嵌入模型后可按语义召回。',
+          title: '这里还没有资料',
+          hint: '入库后就能在这里搜索。',
         );
       }
-      return _HitList(hits: null, fallbackEntries: entries.take(30).toList());
+      return _EntryList(entries: entries.take(30).toList());
     }
-    var hits = _result!.hits;
-    if (_selectedCategory != null) {
-      hits = hits
-          .where(
-            (h) => inCategorySubtree(h.entry.categoryPath, _selectedCategory!),
-          )
-          .toList();
-    }
+    final hits = _result!.hits;
     if (hits.isEmpty) {
-      return EmptyState(
+      return const EmptyState(
         icon: Icons.search_off,
         title: '没有匹配的资料',
-        hint: _result!.semanticUsed
-            ? '试试更换关键词；语义召回也依赖条目已完成向量化。'
-            : '试试更换关键词，或配置嵌入模型开启语义检索。',
+        hint: '换个关键词试试，或者放宽分类。',
       );
     }
-    return _HitList(hits: hits);
+    return _EntryList(entries: [for (final hit in hits) hit.entry]);
   }
 
   void _showCategorySheet(
@@ -285,6 +276,7 @@ class _SearchBar extends StatelessWidget {
     required this.searching,
     required this.onSubmit,
     required this.onChanged,
+    this.selectedCategory,
     this.onPickCategory,
   });
 
@@ -292,6 +284,7 @@ class _SearchBar extends StatelessWidget {
   final bool searching;
   final VoidCallback onSubmit;
   final ValueChanged<String> onChanged;
+  final String? selectedCategory;
   final VoidCallback? onPickCategory;
 
   @override
@@ -307,10 +300,8 @@ class _SearchBar extends StatelessWidget {
               onSubmitted: (_) => onSubmit(),
               onChanged: onChanged,
               decoration: InputDecoration(
-                isDense: true,
                 prefixIcon: const Icon(Icons.search),
-                hintText: '搜索资料（如：宗门 护山大阵）',
-                border: const OutlineInputBorder(),
+                hintText: '输入关键词，例如：宗门 护山大阵',
                 suffixIcon: searching
                     ? const Padding(
                         padding: EdgeInsets.all(10),
@@ -332,7 +323,10 @@ class _SearchBar extends StatelessWidget {
           if (onPickCategory != null) ...[
             const SizedBox(width: 8),
             IconButton.outlined(
-              tooltip: '按分类筛选',
+              tooltip: selectedCategory == null
+                  ? '按分类筛选'
+                  : '当前分类：$selectedCategory',
+              isSelected: selectedCategory != null,
               onPressed: onPickCategory,
               icon: const Icon(Icons.account_tree_outlined),
             ),
@@ -343,57 +337,19 @@ class _SearchBar extends StatelessWidget {
   }
 }
 
-class _HitList extends ConsumerWidget {
-  const _HitList({required this.hits, this.fallbackEntries});
+class _EntryList extends StatelessWidget {
+  const _EntryList({required this.entries});
 
-  final List<HybridSearchHit>? hits;
-  final List<KbEntry>? fallbackEntries;
+  final List<KbEntry> entries;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    if (hits != null) {
-      return ListView.builder(
-        padding: const EdgeInsets.only(bottom: 24),
-        itemCount: hits!.length,
-        itemBuilder: (context, index) {
-          final hit = hits![index];
-          return Column(
-            children: [
-              KbEntryTile(
-                entry: hit.entry,
-                onTap: () => navigateToKbEntry(context, hit.entry.id),
-              ),
-              Padding(
-                padding: const EdgeInsets.only(left: 16, right: 16),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '综合 ${hit.score.toStringAsFixed(3)}'
-                        '（关键词 ${hit.ftsScore.toStringAsFixed(2)}'
-                        ' · 语义 ${hit.vectorScore.toStringAsFixed(2)}）',
-                        style: Theme.of(context).textTheme.labelSmall,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          );
-        },
-      );
-    }
-    final fallback = fallbackEntries ?? const <KbEntry>[];
-    return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-      itemCount: fallback.length,
-      itemBuilder: (context, index) {
-        final entry = fallback[index];
-        return KbEntryTile(
-          entry: entry,
-          onTap: () => navigateToKbEntry(context, entry.id),
-        );
-      },
-    );
-  }
+  Widget build(BuildContext context) => ListView.separated(
+    padding: AppTheme.scrollPadding(context),
+    itemCount: entries.length,
+    separatorBuilder: (_, _) => const SizedBox(height: AppTheme.controlGap),
+    itemBuilder: (context, index) => KbEntryTile(
+      entry: entries[index],
+      onTap: () => navigateToKbEntry(context, entries[index].id),
+    ),
+  );
 }

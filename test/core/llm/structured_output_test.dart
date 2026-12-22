@@ -7,7 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// 假 LlmClient：按序回放预置文本，记录调用与消息，无网络。
 class FakeLlmClient implements LlmClient {
-  FakeLlmClient(this.responses);
+  FakeLlmClient(this.responses, {this.finishReason});
+
+  final String? finishReason;
 
   final List<String> responses;
   int calls = 0;
@@ -32,6 +34,7 @@ class FakeLlmClient implements LlmClient {
     return ChatResult(
       content: raw,
       usage: UsageInfo(inputTokens: 10 * calls, outputTokens: calls),
+      finishReason: finishReason,
     );
   }
 
@@ -231,6 +234,23 @@ void main() {
     );
     expect(result, isA<StructuredFailure<Items>>());
     expect(input, 60); // 假客户端依次上报 10、20、30
+  });
+
+  test('输出撞上长度上限时直接失败，不重复计费', () async {
+    final client = FakeLlmClient(['{"items":['], finishReason: 'length');
+    final result = await StructuredOutput(client: client)
+        .request<Map<String, dynamic>>(
+          provider: _provider,
+          model: 'm',
+          messages: const [ChatMessage.user('x')],
+          schema: _itemsSchema,
+          decode: (json) => json,
+        );
+    expect(client.calls, 1);
+    expect(
+      (result as StructuredFailure).violations.single.message,
+      StructuredOutput.truncatedMessage,
+    );
   });
 }
 

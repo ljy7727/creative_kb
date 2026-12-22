@@ -14,6 +14,9 @@ class BooksDao extends DatabaseAccessor<AppDatabase> with _$BooksDaoMixin {
   Future<BookRow?> byId(int id) =>
       (select(books)..where((t) => t.id.equals(id))).getSingleOrNull();
 
+  Stream<BookRow?> watchById(int id) =>
+      (select(books)..where((t) => t.id.equals(id))).watchSingleOrNull();
+
   Future<BookRow?> byBuiltinKey(String key) => key.isEmpty
       ? Future.value(null)
       : (select(

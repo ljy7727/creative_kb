@@ -79,7 +79,7 @@ void main() {
   }
 
   Finder entryField() =>
-      find.widgetWithText(TextField, '随手记下灵感，Enter 换行，Ctrl+Enter 提交');
+      find.widgetWithText(TextField, '随手记下灵感，Enter 换行，Ctrl+Enter 保存');
 
   testWidgets('未配置 Key：AI 复选框置灰并可手动录入原始记录', (tester) async {
     await pumpPage(tester);
@@ -95,9 +95,9 @@ void main() {
     await tester.tap(find.text('保存灵感'));
     await tester.pumpAndSettle();
 
-    // 列表出现该卡片，且状态为「原始」。
+    // 列表出现该卡片；未整理是常态，不显示状态徽章。
     expect(find.textContaining('随手记一条原始灵感'), findsOneWidget);
-    expect(find.text('原始'), findsOneWidget);
+    expect(find.text('原始'), findsNothing);
 
     final rows = await db.fragmentsDao.getAll();
     expect(rows, hasLength(1));

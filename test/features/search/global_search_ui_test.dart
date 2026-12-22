@@ -5,6 +5,7 @@ import 'package:creative_kb/core/db/database_provider.dart';
 import 'package:creative_kb/features/memos/pages/memo_edit_page.dart';
 import 'package:creative_kb/features/search/pages/global_search_dialog.dart';
 import 'package:creative_kb/features/settings/providers/settings_providers.dart';
+import 'package:creative_kb/features/shell/shell_sidebar.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -79,8 +80,8 @@ void main() {
     await tester.pump();
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();
-    final rail = tester.widget<NavigationRail>(find.byType(NavigationRail));
-    expect(rail.selectedIndex, 2);
+    final sidebar = tester.widget<ShellSidebar>(find.byType(ShellSidebar));
+    expect(sidebar.selectedIndex, 2);
   });
 
   testWidgets('无结果时给出提示，输入模块名可匹配模块', (tester) async {
@@ -97,7 +98,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('global-search-module-7')));
     await tester.pumpAndSettle();
-    expect(find.text('外观'), findsOneWidget);
+    // 左侧导航与分组标题各一处。
+    expect(find.text('外观'), findsWidgets);
   });
 
   testWidgets('手机「更多」中可打开全屏搜索', (tester) async {
@@ -115,8 +117,7 @@ void main() {
 
   testWidgets('外观切换即时生效并持久化', (tester) async {
     await pumpApp(tester, const Size(1440, 960));
-    final rail = tester.widget<NavigationRail>(find.byType(NavigationRail));
-    rail.onDestinationSelected!(7);
+    tester.widget<ShellSidebar>(find.byType(ShellSidebar)).onSelected(7);
     await tester.pumpAndSettle();
     await tester.tap(find.text('深色'));
     await tester.pumpAndSettle();

@@ -7,6 +7,7 @@ import '../../../core/llm/intensity.dart';
 import '../../../core/llm/llm_client.dart';
 import '../../../core/llm/model_availability.dart';
 import '../../../core/llm/providers.dart';
+import '../../../core/llm/structured_output.dart';
 import '../../../core/storage/secure_keys.dart';
 import '../../../core/tasks/usage_ledger.dart';
 import 'prompt_ai_contracts.dart';
@@ -30,24 +31,22 @@ class LlmPromptAiInvoker implements PromptAiInvoker {
 
   @override
   Future<String> invoke({
+    required PromptAiOperation operation,
     required String systemPrompt,
     required String userPrompt,
     required String intensityCode,
   }) async {
-    final taskType = _sniffTaskType(systemPrompt);
-    final quota = await _ledger.dailyUsage();
-    if (quota.exceeded) {
-      await _ledger.recordBlocked(
-        module: 'prompts',
-        taskType: taskType,
-        error: quota.blockedMessage(),
-      );
-      throw PromptAiException(quota.blockedMessage());
-    }
+    final taskType = operation.taskType;
+    final blocked = await _ledger.blockIfExceeded(
+      module: 'prompts',
+      taskType: taskType,
+      presetCode: intensityCode,
+    );
+    if (blocked != null) throw PromptAiException(blocked);
 
     final pick = await _pickModel();
     if (pick == null) {
-      throw PromptAiException('请先在设置中配置 API Key 并启用模型');
+      throw PromptAiException('先到「设置 → 模型厂商」填写 API Key 并启用一个模型');
     }
     final apiKey = await _secureKeys.read(pick.$1.keyRef!);
     if (apiKey == null || apiKey.isEmpty) {
@@ -92,6 +91,10 @@ class LlmPromptAiInvoker implements PromptAiInvoker {
         ],
         status: UsageStatus.ok,
       );
+      // 截断的 JSON 必然不合契约，同样的上限重试只会重复计费。
+      if (result.finishReason == 'length' && !extractJson(result.content).ok) {
+        throw PromptAiException(StructuredOutput.truncatedMessage);
+      }
       return result.content;
     } catch (error) {
       stopwatch.stop();
@@ -120,14 +123,5 @@ class LlmPromptAiInvoker implements PromptAiInvoker {
     final presets = await _db.intensityPresetsDao.byCode(code);
     if (presets == null) return const IntensityParams();
     return IntensityParams.fromJsonString(presets.params);
-  }
-
-  /// 接口未携带操作类型，按本模块自有系统提示词的开头特征归类记账 taskType；
-  /// 提示词常量与本文件同包，文案变化时同步这里。
-  String _sniffTaskType(String systemPrompt) {
-    if (systemPrompt.contains('提示词工程助手')) return 'generate';
-    if (systemPrompt.contains('提示词优化助手')) return 'optimize';
-    if (systemPrompt.contains('变量')) return 'extract_variables';
-    return 'ai_call';
   }
 }

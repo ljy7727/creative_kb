@@ -2,10 +2,12 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 
 import '../../../shared/breakpoints.dart';
+import '../../../shared/dialogs.dart';
 import '../../../shared/empty_state.dart';
+import '../../../shared/formats.dart';
+import '../../../shared/record_tile.dart';
 import '../../../shared/theme.dart';
 import '../../../shared/workspace_frame.dart';
 import '../../../shared/workspace_header.dart';
@@ -60,7 +62,7 @@ class _BooksPageState extends ConsumerState<BooksPage> {
         allowedExtensions: const ['txt', 'md'],
       );
       if (files.isEmpty) return;
-      final books = await ref
+      final (:books, :skipped) = await ref
           .read(bookImportServiceProvider)
           .importFiles(files);
       final service = ref.read(bookServiceProvider);
@@ -76,7 +78,12 @@ class _BooksPageState extends ConsumerState<BooksPage> {
         firstId ??= id;
       }
       if (!mounted) return;
-      _toast('已导入 ${books.length} 本书');
+      _toast(
+        [
+          if (books.isNotEmpty) '已导入 ${books.length} 本书',
+          if (skipped.isNotEmpty) '没有导入：${skipped.join('、')}',
+        ].join('。'),
+      );
       if (firstId != null) await _openDetail(firstId);
     } catch (e) {
       if (mounted) _toast('$e');
@@ -87,38 +94,13 @@ class _BooksPageState extends ConsumerState<BooksPage> {
 
   Future<void> _importUrlDialog() async {
     if (_busy) return;
-    final controller = TextEditingController();
-    final url = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        scrollable: true,
-        title: const Text('从链接导入书籍'),
-        content: SizedBox(
-          width: 480,
-          child: TextField(
-            controller: controller,
-            autofocus: true,
-            decoration: const InputDecoration(
-              labelText: '网页链接（http/https）',
-              hintText: 'https://mp.weixin.qq.com/s/...',
-              border: OutlineInputBorder(),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(controller.text.trim()),
-            child: const Text('导入'),
-          ),
-        ],
-      ),
+    final url = await showTextPrompt(
+      context,
+      title: '从链接导入书籍',
+      label: '网页链接',
+      hint: 'https://mp.weixin.qq.com/s/...',
+      action: '导入',
     );
-    controller.dispose();
     if (url == null || url.isEmpty || !mounted) return;
     setState(() => _busy = true);
     try {
@@ -144,17 +126,7 @@ class _BooksPageState extends ConsumerState<BooksPage> {
     }
   }
 
-  void _toast(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  String _kindLabel(String kind) => switch (kind) {
-    'builtin' => '内置',
-    'imported' => '导入',
-    _ => '自建',
-  };
+  void _toast(String message) => showToast(context, message);
 
   void _clearSearch() {
     _searchController.clear();
@@ -192,18 +164,20 @@ class _BooksPageState extends ConsumerState<BooksPage> {
                 context,
                 constraints.maxWidth,
               );
+              // 分栏时右侧不留空：没有选择就打开第一本。
+              if (split) {
+                _selectedBookId = followSelection(
+                  _selectedBookId,
+                  all: books.map((item) => item.id),
+                  visible: visible.map((item) => item.id),
+                );
+              }
               final selectedId = _selectedBookId;
               return MasterDetailLayout(
                 header: WorkspaceHeader(
                   title: '书籍',
                   subtitle: '把参考读物与自己的作品，整理成随手可读的书架。',
-                  icon: Icons.auto_stories_outlined,
                   actions: [
-                    FilledButton.icon(
-                      onPressed: _busy ? null : _createBook,
-                      icon: const Icon(Icons.add),
-                      label: const Text('新建书籍'),
-                    ),
                     MenuAnchor(
                       builder: (context, controller, _) => OutlinedButton.icon(
                         onPressed: _busy
@@ -225,6 +199,11 @@ class _BooksPageState extends ConsumerState<BooksPage> {
                         ),
                       ],
                     ),
+                    FilledButton.icon(
+                      onPressed: _busy ? null : _createBook,
+                      icon: const Icon(Icons.add),
+                      label: const Text('新建书籍'),
+                    ),
                   ],
                 ),
                 filters: Column(
@@ -238,7 +217,7 @@ class _BooksPageState extends ConsumerState<BooksPage> {
                     ),
                     Text(
                       keyword.isEmpty
-                          ? '共 ${books.length} 本 · 自建 ${books.where((b) => b.kind == 'self').length} · 导入 ${books.where((b) => b.kind == 'imported').length} · 内置 ${books.where((b) => b.kind == 'builtin').length}'
+                          ? '共 ${books.length} 本，按更新时间排列'
                           : '找到 ${visible.length} / ${books.length} 本书',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
@@ -263,31 +242,15 @@ class _BooksPageState extends ConsumerState<BooksPage> {
                 itemCount: visible.length,
                 itemBuilder: (context, index) {
                   final book = visible[index];
-                  return Card(
-                    child: ListTile(
-                      selected: split && selectedId == book.id,
-                      contentPadding: AppTheme.toolbarPadding,
-                      leading: CircleAvatar(
-                        backgroundColor: theme.colorScheme.secondaryContainer,
-                        foregroundColor: theme.colorScheme.onSecondaryContainer,
-                        child: const Icon(Icons.auto_stories_outlined),
-                      ),
-                      title: Text(
-                        book.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: Padding(
-                        padding: const EdgeInsets.only(top: AppTheme.smallGap),
-                        child: Text(
-                          [
-                            if (book.author.isNotEmpty) book.author,
-                            '${_kindLabel(book.kind)} · 更新 ${DateFormat('MM-dd HH:mm').format(book.updatedAt)}',
-                          ].join('\n'),
-                        ),
-                      ),
-                      onTap: () => _openDetail(book.id, embedded: split),
-                    ),
+                  return RecordTile(
+                    title: book.title,
+                    meta: [
+                      bookKindLabel(book.kind),
+                      book.author,
+                      friendlyTime(book.updatedAt),
+                    ],
+                    selected: split && selectedId == book.id,
+                    onTap: () => _openDetail(book.id, embedded: split),
                   );
                 },
                 listWidth: 360,

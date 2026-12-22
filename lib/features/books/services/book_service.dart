@@ -16,7 +16,7 @@ class BookService {
     String kind = 'self',
     String sourceUrl = '',
     List<ImportedChapter> chapters = const [],
-  }) async {
+  }) => _db.transaction(() async {
     final now = DateTime.now();
     final bookId = await _db.booksDao.add(
       BooksCompanion.insert(
@@ -28,21 +28,23 @@ class BookService {
         updatedAt: Value(now),
       ),
     );
-    for (var i = 0; i < chapters.length; i++) {
-      await _db.bookChaptersDao.add(
-        BookChaptersCompanion.insert(
-          bookId: bookId,
-          chapterIndex: i,
-          title: chapters[i].title.trim().isEmpty
-              ? '第 ${i + 1} 章'
-              : chapters[i].title.trim(),
-          content: Value(chapters[i].content),
-          createdAt: Value(now),
-        ),
-      );
-    }
+    // 一次批量写入：长篇导入上千章时快得多，中途失败也不会留下半本书。
+    await _db.batch((batch) {
+      batch.insertAll(_db.bookChapters, [
+        for (final (index, chapter) in chapters.indexed)
+          BookChaptersCompanion.insert(
+            bookId: bookId,
+            chapterIndex: index,
+            title: chapter.title.trim().isEmpty
+                ? '第 ${index + 1} 章'
+                : chapter.title.trim(),
+            content: Value(chapter.content),
+            createdAt: Value(now),
+          ),
+      ]);
+    });
     return bookId;
-  }
+  });
 
   Future<void> updateMeta(
     int bookId, {

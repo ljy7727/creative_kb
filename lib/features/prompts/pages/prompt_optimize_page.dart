@@ -1,14 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/db/app_setting_keys.dart';
-import '../../../core/db/database_provider.dart';
 import '../../../core/router.dart';
 import '../../../shared/empty_state.dart';
+import '../../../shared/intensity_picker.dart';
+import '../../../shared/page_parts.dart';
+import '../../../shared/theme.dart';
 import '../models/prompt_models.dart';
 import '../providers/prompts_providers.dart';
 import '../services/prompt_ai_contracts.dart';
-import '../widgets/intensity_selector.dart';
 
 /// 定向优化：四方向（精简压缩/扩写丰富/适配特定模型/风格转换）→
 /// 新版本入 prompt_versions 并前移 currentVersionId（docs/02 模块C）。
@@ -39,24 +39,10 @@ class _PromptOptimizePageState extends ConsumerState<PromptOptimizePage> {
   String? _error;
 
   @override
-  void initState() {
-    super.initState();
-    _loadDefaultIntensity();
-  }
-
-  @override
   void dispose() {
     _modelController.dispose();
     _styleController.dispose();
     super.dispose();
-  }
-
-  Future<void> _loadDefaultIntensity() async {
-    final db = ref.read(appDatabaseProvider);
-    final code = await db.appSettingsDao.get(AppSettingKeys.defaultIntensity);
-    if (mounted && _intensityCode == null && code != null) {
-      setState(() => _intensityCode = code);
-    }
   }
 
   Future<void> _run(String body) async {
@@ -77,7 +63,7 @@ class _PromptOptimizePageState extends ConsumerState<PromptOptimizePage> {
             targetStyle: _direction.needsTargetStyle
                 ? _styleController.text
                 : null,
-            intensityCode: _intensityCode ?? 'standard',
+            intensityCode: ref.readIntensityCode(_intensityCode),
           );
       if (!mounted) return;
       setState(() {
@@ -121,11 +107,10 @@ class _PromptOptimizePageState extends ConsumerState<PromptOptimizePage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final promptAsync = ref.watch(promptDetailProvider(widget.promptId));
-    final presets = ref.watch(intensityPresetsProvider).value ?? const [];
     final aiReady = ref.watch(promptAiReadyProvider).value ?? false;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('定向优化提示词')),
+      appBar: AppBar(title: const Text('AI 改写提示词')),
       body: promptAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) => Center(child: Text('加载失败：$error')),
@@ -137,15 +122,14 @@ class _PromptOptimizePageState extends ConsumerState<PromptOptimizePage> {
             );
           }
           final result = _result;
-          return ListView(
-            padding: const EdgeInsets.all(16),
+          return PageBody(
             children: [
               Text('当前正文预览', style: theme.textTheme.titleSmall),
-              const SizedBox(height: 8),
+              const SizedBox(height: AppTheme.controlGap),
               Card(
                 margin: EdgeInsets.zero,
                 child: Padding(
-                  padding: const EdgeInsets.all(12),
+                  padding: AppTheme.compactPagePadding,
                   child: Text(
                     prompt.body,
                     maxLines: 6,
@@ -154,9 +138,9 @@ class _PromptOptimizePageState extends ConsumerState<PromptOptimizePage> {
                   ),
                 ),
               ),
-              const SizedBox(height: 16),
-              Text('优化方向', style: theme.textTheme.titleSmall),
-              const SizedBox(height: 8),
+              const SizedBox(height: AppTheme.inset),
+              Text('改写方向', style: theme.textTheme.titleSmall),
+              const SizedBox(height: AppTheme.controlGap),
               Wrap(
                 spacing: 8,
                 runSpacing: 4,
@@ -170,48 +154,47 @@ class _PromptOptimizePageState extends ConsumerState<PromptOptimizePage> {
                 ],
               ),
               if (_direction.needsTargetModel) ...[
-                const SizedBox(height: 12),
+                const SizedBox(height: AppTheme.panelGap),
                 TextField(
                   controller: _modelController,
                   decoration: const InputDecoration(
                     labelText: '目标模型名（如 deepseek-chat）',
-                    border: OutlineInputBorder(),
                   ),
                 ),
               ],
               if (_direction.needsTargetStyle) ...[
-                const SizedBox(height: 12),
+                const SizedBox(height: AppTheme.panelGap),
                 TextField(
                   controller: _styleController,
                   decoration: const InputDecoration(
                     labelText: '目标风格（如：古风典雅 / 简洁口语）',
-                    border: OutlineInputBorder(),
                   ),
                 ),
               ],
-              const SizedBox(height: 16),
-              Text('思考强度', style: theme.textTheme.titleSmall),
-              const SizedBox(height: 8),
-              IntensitySelector(
-                presets: presets,
-                selectedCode: _intensityCode,
-                onChanged: (code) => setState(() => _intensityCode = code),
+              const SizedBox(height: AppTheme.inset),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: IntensityDropdown(
+                  value: _intensityCode,
+                  enabled: !_busy,
+                  onChanged: (code) => setState(() => _intensityCode = code),
+                ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: AppTheme.inset),
               Tooltip(
-                message: aiReady ? '' : '请先在设置中配置 API Key',
+                message: aiReady ? '' : '先到「设置 → 模型厂商」填写 API Key',
                 child: FilledButton.icon(
                   onPressed: (_busy || !aiReady)
                       ? null
                       : () => _run(prompt.body),
                   icon: const Icon(Icons.auto_fix_high),
-                  label: Text(_busy ? '优化中…' : 'AI 定向优化'),
+                  label: Text(_busy ? '改写中…' : '开始改写'),
                 ),
               ),
               if (!aiReady) ...[
-                const SizedBox(height: 4),
+                const SizedBox(height: AppTheme.smallGap),
                 Text(
-                  '请先在设置中配置 API Key',
+                  '先到「设置 → 模型厂商」填写 API Key',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -223,26 +206,14 @@ class _PromptOptimizePageState extends ConsumerState<PromptOptimizePage> {
                   child: LinearProgressIndicator(),
                 ),
               if (_error != null) ...[
-                const SizedBox(height: 12),
-                Card(
-                  margin: EdgeInsets.zero,
-                  color: theme.colorScheme.errorContainer,
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Text(
-                      _error!,
-                      style: TextStyle(
-                        color: theme.colorScheme.onErrorContainer,
-                      ),
-                    ),
-                  ),
-                ),
+                const SizedBox(height: AppTheme.panelGap),
+                NoticeBar(_error!, kind: NoticeKind.error),
               ],
               if (result != null) ...[
-                const SizedBox(height: 16),
-                Text('优化结果', style: theme.textTheme.titleSmall),
+                const SizedBox(height: AppTheme.inset),
+                Text('改写结果', style: theme.textTheme.titleSmall),
                 if (result.note != null) ...[
-                  const SizedBox(height: 4),
+                  const SizedBox(height: AppTheme.smallGap),
                   Text(
                     result.note!,
                     style: theme.textTheme.bodySmall?.copyWith(
@@ -250,18 +221,18 @@ class _PromptOptimizePageState extends ConsumerState<PromptOptimizePage> {
                     ),
                   ),
                 ],
-                const SizedBox(height: 8),
+                const SizedBox(height: AppTheme.controlGap),
                 Card(
                   margin: EdgeInsets.zero,
                   child: Padding(
-                    padding: const EdgeInsets.all(12),
+                    padding: AppTheme.compactPagePadding,
                     child: SelectableText(
                       result.body,
                       style: theme.textTheme.bodyMedium?.copyWith(height: 1.5),
                     ),
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppTheme.panelGap),
                 FilledButton.icon(
                   onPressed: () => _save(result),
                   icon: const Icon(Icons.save_outlined),

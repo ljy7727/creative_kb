@@ -133,7 +133,7 @@ void main() {
     );
     await pumpWizard(tester, aiAvailable: false);
     for (final label in [
-      '下一步：AI 清洗',
+      '下一步：AI 整理',
       '跳过 AI，手动整理',
       '下一步：预览',
       '下一步：入库',
@@ -171,14 +171,14 @@ void main() {
     await pumpWizard(tester, initialText: '青云宗，正道宗门，坐落于青云山脉……（原文）');
 
     // 第 1 → 2 步
-    await tester.tap(find.text('下一步：AI 清洗'));
+    await tester.tap(find.text('下一步：AI 整理'));
     await tester.pumpAndSettle();
-    expect(find.text('AI 清洗并分类'), findsOneWidget);
+    expect(find.text('用 AI 整理'), findsOneWidget);
 
     // 第 2 → 3 步（AI 成功后自动进入映射）
-    await tester.tap(find.text('AI 清洗并分类'));
+    await tester.tap(find.text('用 AI 整理'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('校验映射'), findsWidgets);
+    expect(find.textContaining('核对内容'), findsWidgets);
     expect(find.textContaining('青云宗'), findsWidgets);
 
     // 第 3 → 4 步：预览渲染 Markdown
@@ -222,9 +222,9 @@ void main() {
     gateway.enqueue(qingyunResponse);
     await pumpWizard(tester);
 
-    await tester.tap(find.text('下一步：AI 清洗'));
+    await tester.tap(find.text('下一步：AI 整理'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('AI 清洗并分类'));
+    await tester.tap(find.text('用 AI 整理'));
     await tester.pumpAndSettle();
 
     expect(find.text('下一步（极速入库）'), findsOneWidget);
@@ -244,9 +244,9 @@ void main() {
     await db.appSettingsDao.set(AppSettingKeys.quickIngest, 'true');
     gateway.enqueue(qingyunResponse);
     await pumpWizard(tester, embeddingConfigFails: true);
-    await tester.tap(find.text('下一步：AI 清洗'));
+    await tester.tap(find.text('下一步：AI 整理'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('AI 清洗并分类'));
+    await tester.tap(find.text('用 AI 整理'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('下一步（极速入库）'));
     await tester.pumpAndSettle();
@@ -271,11 +271,11 @@ void main() {
       initialText: '青云山脉北麓的护山大阵常年不熄。',
     );
 
-    await tester.tap(find.text('下一步：AI 清洗'));
+    await tester.tap(find.text('下一步：AI 整理'));
     await tester.pumpAndSettle();
 
     final aiButton = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'AI 清洗并分类'),
+      find.widgetWithText(FilledButton, '用 AI 整理'),
     );
     expect(aiButton.onPressed, isNull, reason: '未配置模型时 AI 按钮置灰（docs/00 验收 2）');
     expect(gateway.completeCalls, 0);

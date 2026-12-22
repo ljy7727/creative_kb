@@ -57,16 +57,18 @@ void _annotatePlain(StringBuffer out, String chunk, List<String> names) {
   out.write(chunk.replaceAllMapped(pattern, (m) => '{{${m.group(0)}}}'));
 }
 
-/// 合并 DB 变量表与正文实际标注：正文为准补缺（详情页变量面板的数据来源）。
+/// 变量清单以正文里的标注为准，说明取自变量表：正文删掉的变量不再列出，
+/// 说明仍留在库里，回滚到旧版本时会重新出现。
 List<PromptVariable> resolveVariables({
   required String variablesJson,
   required String body,
 }) {
-  final stored = PromptVariable.decode(variablesJson);
-  final extra = [
+  final descriptions = {
+    for (final variable in PromptVariable.decode(variablesJson))
+      variable.name: variable.desc,
+  };
+  return [
     for (final name in extractVariableNames(body))
-      if (!stored.any((variable) => variable.name == name))
-        PromptVariable(name: name, desc: ''),
+      PromptVariable(name: name, desc: descriptions[name] ?? ''),
   ];
-  return [...stored, ...extra];
 }

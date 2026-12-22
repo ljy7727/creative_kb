@@ -1,8 +1,12 @@
 // 密码本编辑（v0.3）：名称 + 自定义字段行（左名称右值）+ 备注。
 // 字段名与数量完全自定义（账号/密码/验证号/邮箱…）。
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/dialogs.dart';
+import '../../../shared/page_parts.dart';
 import '../../../shared/theme.dart';
 import '../models/password_models.dart';
 import '../providers/passwords_providers.dart';
@@ -40,6 +44,18 @@ class _PasswordEditPageState extends ConsumerState<PasswordEditPage> {
   /// 编辑已有条目时读取失败：禁止保存，避免用空字段覆盖原条目。
   String? _loadError;
 
+  /// 载入时的内容快照，用来判断离开前有没有改动。
+  String _saved = '';
+
+  String _snapshot() => jsonEncode([
+    _nameController.text,
+    _noteController.text,
+    for (final row in _rows)
+      if (row.valueController.text.isNotEmpty ||
+          row.labelController.text.isNotEmpty)
+        [row.labelController.text, row.valueController.text],
+  ]);
+
   bool get _isNew => widget.entryId == null;
 
   @override
@@ -63,6 +79,7 @@ class _PasswordEditPageState extends ConsumerState<PasswordEditPage> {
     if (id == null) {
       _rows.add(_FieldRow(label: '账号'));
       _rows.add(_FieldRow(label: '密码'));
+      _saved = _snapshot();
       if (mounted) setState(() => _loading = false);
       return;
     }
@@ -81,6 +98,7 @@ class _PasswordEditPageState extends ConsumerState<PasswordEditPage> {
           _rows.add(_FieldRow(label: field.label, value: field.value));
         }
         if (_rows.isEmpty) _rows.add(_FieldRow(label: '密码'));
+        _saved = _snapshot();
         _loading = false;
       });
     } catch (e) {
@@ -145,164 +163,150 @@ class _PasswordEditPageState extends ConsumerState<PasswordEditPage> {
   }
 
   void _toast(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    if (mounted) showToast(context, message);
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_isNew ? '新建条目' : '编辑条目'),
-        actions: [
-          Padding(
-            padding: AppTheme.actionPadding,
-            child: FilledButton(
-              onPressed: _saving || _loading || _loadError != null
-                  ? null
-                  : _save,
-              child: Text(_saving ? '保存中…' : '保存'),
-            ),
-          ),
-        ],
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _loadError != null
-          ? SingleChildScrollView(
-              child: Padding(
-                padding: const EdgeInsets.all(AppTheme.gutter),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.error_outline, color: theme.colorScheme.error),
-                    const SizedBox(height: AppTheme.panelGap),
-                    Text(
-                      '${_loadError!}\n为避免覆盖原有内容，当前不能保存。',
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: AppTheme.panelGap),
-                    OutlinedButton(
-                      onPressed: () {
-                        setState(() {
-                          _loadError = null;
-                          _loading = true;
-                        });
-                        _load();
-                      },
-                      child: const Text('重试'),
-                    ),
-                  ],
-                ),
+    return UnsavedGuard(
+      isDirty: () => !_loading && _loadError == null && _snapshot() != _saved,
+      label: '密码条目',
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(_isNew ? '新建条目' : '编辑条目'),
+          actions: [
+            Padding(
+              padding: AppTheme.actionPadding,
+              child: FilledButton(
+                onPressed: _saving || _loading || _loadError != null
+                    ? null
+                    : _save,
+                child: Text(_saving ? '保存中…' : '保存'),
               ),
-            )
-          : Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 900),
-                child: ListView(
-                  padding: AppTheme.scrollPadding(context),
-                  children: [
-                    TextField(
-                      controller: _nameController,
-                      decoration: const InputDecoration(
-                        labelText: '名称（例如：撸啊撸）',
-                        border: OutlineInputBorder(),
+            ),
+          ],
+        ),
+        body: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _loadError != null
+            ? SingleChildScrollView(
+                child: Padding(
+                  padding: const EdgeInsets.all(AppTheme.gutter),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.error_outline, color: theme.colorScheme.error),
+                      const SizedBox(height: AppTheme.panelGap),
+                      Text(
+                        '${_loadError!}\n为避免覆盖原有内容，当前不能保存。',
+                        textAlign: TextAlign.center,
                       ),
-                    ),
-                    const SizedBox(height: AppTheme.sectionGap),
-                    Text('字段', style: theme.textTheme.titleSmall),
-                    const SizedBox(height: AppTheme.controlGap),
-                    for (var i = 0; i < _rows.length; i++)
-                      Padding(
-                        padding: const EdgeInsets.only(
-                          bottom: AppTheme.controlGap,
-                        ),
-                        child: LayoutBuilder(
-                          builder: (context, constraints) {
-                            final vertical = constraints.maxWidth < 340;
-                            final label = TextField(
-                              controller: _rows[i].labelController,
-                              decoration: const InputDecoration(
-                                labelText: '名称',
-                                hintText: '账号/密码/验证号…',
-                                border: OutlineInputBorder(),
-                                isDense: true,
-                              ),
-                            );
-                            final value = TextField(
-                              controller: _rows[i].valueController,
-                              autocorrect: false,
-                              enableSuggestions: false,
-                              decoration: const InputDecoration(
-                                labelText: '值',
-                                border: OutlineInputBorder(),
-                                isDense: true,
-                              ),
-                            );
-                            final remove = IconButton(
-                              tooltip: '删除该字段',
-                              onPressed: () => _removeRow(_rows[i]),
-                              icon: const Icon(Icons.remove_circle_outline),
-                            );
-                            if (vertical) {
-                              return Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  label,
-                                  const SizedBox(height: AppTheme.controlGap),
-                                  value,
-                                  Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: remove,
-                                  ),
-                                ],
-                              );
-                            }
-                            return Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                      const SizedBox(height: AppTheme.panelGap),
+                      OutlinedButton(
+                        onPressed: () {
+                          setState(() {
+                            _loadError = null;
+                            _loading = true;
+                          });
+                          _load();
+                        },
+                        child: const Text('重试'),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            : PageBody(
+                children: [
+                  TextField(
+                    controller: _nameController,
+                    decoration: const InputDecoration(labelText: '名称（例如：写作平台）'),
+                  ),
+                  const SizedBox(height: AppTheme.sectionGap),
+                  Text('字段', style: theme.textTheme.titleSmall),
+                  const SizedBox(height: AppTheme.controlGap),
+                  for (var i = 0; i < _rows.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.only(
+                        bottom: AppTheme.controlGap,
+                      ),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final vertical = constraints.maxWidth < 420;
+                          final label = TextField(
+                            controller: _rows[i].labelController,
+                            decoration: const InputDecoration(
+                              labelText: '名称',
+                              hintText: '账号/密码/验证号…',
+                            ),
+                          );
+                          final value = TextField(
+                            controller: _rows[i].valueController,
+                            autocorrect: false,
+                            enableSuggestions: false,
+                            decoration: const InputDecoration(labelText: '值'),
+                          );
+                          final remove = IconButton(
+                            tooltip: '删除该字段',
+                            onPressed: () => _removeRow(_rows[i]),
+                            icon: const Icon(Icons.delete_outline),
+                          );
+                          if (vertical) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Expanded(flex: 2, child: label),
-                                const SizedBox(width: AppTheme.controlGap),
-                                Expanded(flex: 3, child: value),
-                                remove,
+                                Row(
+                                  children: [
+                                    Expanded(child: label),
+                                    remove,
+                                  ],
+                                ),
+                                const SizedBox(height: AppTheme.controlGap),
+                                value,
                               ],
                             );
-                          },
-                        ),
-                      ),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: OutlinedButton.icon(
-                        onPressed: _addRow,
-                        icon: const Icon(Icons.add),
-                        label: const Text('添加自定义项'),
-                      ),
-                    ),
-                    const SizedBox(height: AppTheme.sectionGap),
-                    TextField(
-                      controller: _noteController,
-                      minLines: 2,
-                      maxLines: 5,
-                      decoration: const InputDecoration(
-                        labelText: '备注（可空，同样加密保存）',
-                        border: OutlineInputBorder(),
-                        alignLabelWithHint: true,
+                          }
+                          return Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(flex: 2, child: label),
+                              const SizedBox(width: AppTheme.controlGap),
+                              Expanded(flex: 3, child: value),
+                              remove,
+                            ],
+                          );
+                        },
                       ),
                     ),
-                    const SizedBox(height: AppTheme.panelGap),
-                    Text(
-                      '字段值与备注使用 AES-GCM 加密保存，主密钥存放于系统安全存储。',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      onPressed: _addRow,
+                      icon: const Icon(Icons.add),
+                      label: const Text('添加自定义项'),
                     ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: AppTheme.sectionGap),
+                  TextField(
+                    controller: _noteController,
+                    minLines: 2,
+                    maxLines: 5,
+                    decoration: const InputDecoration(
+                      labelText: '备注（可空，同样加密保存）',
+                      alignLabelWithHint: true,
+                    ),
+                  ),
+                  const SizedBox(height: AppTheme.panelGap),
+                  Text(
+                    '字段内容和备注都会加密后保存在这台设备上。',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               ),
-            ),
+      ),
     );
   }
 }

@@ -4,6 +4,7 @@
 // 同步覆盖 docs/02 A5 的队列状态机与 usage_log 记账（docs/03 测试策略）。
 import 'package:creative_kb/core/db/app_setting_keys.dart';
 import 'package:creative_kb/core/db/database.dart';
+import 'package:creative_kb/core/llm/json_extract.dart';
 import 'package:creative_kb/core/tasks/task_runner.dart';
 import 'package:creative_kb/features/fragments/models/fragment_models.dart';
 import 'package:creative_kb/features/fragments/services/fragment_ai_invoker.dart';
@@ -119,7 +120,7 @@ void main() {
     final originalItem = FragmentOptimizeItem.tryDecode(original.optimizedJson);
     expect(originalItem, isNotNull);
     expect(originalItem!.content, contains('提词器'));
-    final originalTags = decodeTags(original.tags);
+    final originalTags = decodeStringList(original.tags);
     expect(originalTags, contains('#随手记'));
     expect(originalTags, contains('#设定-器物'));
     final originalMeta = FragmentAiMeta.tryDecode(original.aiMeta);

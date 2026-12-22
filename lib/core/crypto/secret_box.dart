@@ -26,7 +26,6 @@ class WrappedKeyException implements Exception {
   String toString() => message;
 }
 
-/// AES-GCM 文本加解密。密文格式：base64( nonce(12B) + cipherText + mac(16B) )。
 /// 密码本主密钥不存在（重装、清除数据或导入时跳过了密钥）。
 class MasterKeyMissingException implements Exception {
   const MasterKeyMissingException();
@@ -35,6 +34,7 @@ class MasterKeyMissingException implements Exception {
   String toString() => '未找到密码本主密钥，无法解密；请用包含密钥的备份恢复';
 }
 
+/// AES-GCM 文本加解密。密文格式：base64( nonce(12B) + cipherText + mac(16B) )。
 class SecretBoxService {
   SecretBoxService({KeyStore? store})
     : _store = store ?? const SecureKeyStore();

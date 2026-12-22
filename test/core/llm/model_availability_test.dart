@@ -249,6 +249,7 @@ void main() {
       );
       final kb = LlmClientKbAiGateway(db, client: client, secureKeys: _Keys());
       await prompt.invoke(
+        operation: PromptAiOperation.generate,
         systemPrompt: 'Test',
         userPrompt: 'Test',
         intensityCode: 'standard',
@@ -263,6 +264,7 @@ void main() {
       expect(await pickKbChatModel(db), isNull);
       await expectLater(
         prompt.invoke(
+          operation: PromptAiOperation.generate,
           systemPrompt: 'Test',
           userPrompt: 'Test',
           intensityCode: 'standard',

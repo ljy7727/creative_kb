@@ -1,5 +1,6 @@
 import 'package:creative_kb/app.dart';
 import 'package:creative_kb/features/shell/app_shell.dart';
+import 'package:creative_kb/features/shell/shell_sidebar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,33 +12,33 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('桌面宽度渲染展开的 NavigationRail，八入口齐全', (tester) async {
+  testWidgets('桌面宽度渲染展开的侧栏，八入口齐全', (tester) async {
     tester.view.physicalSize = const Size(1200, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
     await pumpApp(tester);
 
-    expect(find.byType(NavigationRail), findsOneWidget);
+    expect(find.byType(ShellSidebar), findsOneWidget);
     expect(find.byType(NavigationBar), findsNothing);
-    final rail = tester.widget<NavigationRail>(find.byType(NavigationRail));
-    expect(rail.extended, isTrue);
-    expect(rail.destinations, hasLength(8));
-    // 页面标题与 Rail 标签同文案，至少出现一次即可。
+    final sidebar = tester.widget<ShellSidebar>(find.byType(ShellSidebar));
+    expect(sidebar.mode, SidebarMode.extended);
+    expect(sidebar.items, hasLength(8));
+    // 页面标题与侧栏标签同文案，至少出现一次即可。
     for (final label in ['灵感', '提示词', '资料库', '书籍', '备忘录', '密码本', '用量', '设置']) {
       expect(find.text(label), findsWidgets);
     }
   });
 
-  testWidgets('中等宽度（700–899）Rail 折叠为纯图标（无标签）', (tester) async {
+  testWidgets('中等宽度（700–899）侧栏折叠为纯图标（无标签）', (tester) async {
     tester.view.physicalSize = const Size(800, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
     await pumpApp(tester);
 
-    final rail = tester.widget<NavigationRail>(find.byType(NavigationRail));
-    expect(rail.labelType, NavigationRailLabelType.none);
+    final sidebar = tester.widget<ShellSidebar>(find.byType(ShellSidebar));
+    expect(sidebar.mode, SidebarMode.icons);
   });
 
   testWidgets('窄屏固定四入口，通过更多可切换到设置页', (tester) async {
@@ -68,8 +69,8 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.digit8);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
-    final rail = tester.widget<NavigationRail>(find.byType(NavigationRail));
-    expect(rail.selectedIndex, 7);
+    final sidebar = tester.widget<ShellSidebar>(find.byType(ShellSidebar));
+    expect(sidebar.selectedIndex, 7);
     expect(find.text('数据库未初始化，请从应用主入口启动后再配置。'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

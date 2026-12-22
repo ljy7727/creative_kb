@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/db/database.dart';
+import '../../../shared/record_tile.dart';
 import '../../../shared/theme.dart';
 
 final _intFormat = NumberFormat('#,##0');
@@ -15,6 +16,20 @@ const _moduleLabels = <String, String>{
   'usage': '用量',
   'settings': '设置',
 };
+
+const _taskLabels = <String, String>{
+  'fragment_optimize': '整理灵感',
+  'ocr': '识别图片文字',
+  'kb_ingest': '整理入库',
+  'kb_embed': '语义索引',
+  'kb_research': '资料搜集',
+  'generate': '生成提示词',
+  'optimize': '改写提示词',
+  'extract_variables': '提取变量',
+};
+
+/// taskType 英文标识 → 中文展示；未登记的原样显示。
+String taskLabel(String taskType) => _taskLabels[taskType] ?? taskType;
 
 /// module 英文标识 → 中文展示；未登记的原样显示。
 String moduleLabel(String module) => _moduleLabels[module] ?? module;
@@ -64,15 +79,19 @@ class _UsageDetailTableState extends State<UsageDetailTable> {
                 ),
                 child: DataTable(
                   columnSpacing: AppTheme.inset,
-                  headingRowHeight: 40,
+                  headingRowHeight: 36,
+                  dataRowMinHeight: 40,
+                  dataRowMaxHeight: 40,
+                  headingTextStyle: Theme.of(context).textTheme.labelSmall,
+                  dataTextStyle: Theme.of(context).textTheme.bodyMedium,
                   columns: const <DataColumn>[
                     DataColumn(label: Text('时间')),
-                    DataColumn(label: Text('模块')),
+                    DataColumn(label: Text('功能')),
                     DataColumn(label: Text('任务')),
                     DataColumn(label: Text('模型')),
                     DataColumn(label: Text('输入'), numeric: true),
                     DataColumn(label: Text('输出'), numeric: true),
-                    DataColumn(label: Text('费用(元)'), numeric: true),
+                    DataColumn(label: Text('费用（元）'), numeric: true),
                     DataColumn(label: Text('状态')),
                   ],
                   rows: <DataRow>[
@@ -81,7 +100,7 @@ class _UsageDetailTableState extends State<UsageDetailTable> {
                         cells: <DataCell>[
                           DataCell(Text(_timeFormat.format(entry.ts))),
                           DataCell(Text(moduleLabel(entry.module))),
-                          DataCell(Text(entry.taskType)),
+                          DataCell(Text(taskLabel(entry.taskType))),
                           DataCell(
                             Text(entry.model.isEmpty ? '—' : entry.model),
                           ),
@@ -114,18 +133,7 @@ class _UsageDetailTableState extends State<UsageDetailTable> {
       UsageStatus.error => (Theme.of(context).colorScheme.error, '失败'),
       UsageStatus.blocked => (AppTheme.warning(context), '已拦截'),
     };
-    final chip = Container(
-      padding: AppTheme.badgePadding,
-      decoration: BoxDecoration(
-        color: color.withAlpha(30),
-        borderRadius: AppTheme.controlCorners,
-        border: Border.fromBorderSide(BorderSide(color: color)),
-      ),
-      child: Text(
-        label,
-        style: Theme.of(context).textTheme.labelMedium?.copyWith(color: color),
-      ),
-    );
+    final chip = StatusBadge(label: label, color: color);
     final error = entry.error;
     if (error == null || error.isEmpty) return chip;
     return Tooltip(message: error, child: chip);

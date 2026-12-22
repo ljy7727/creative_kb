@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/router.dart';
 import '../../../shared/breakpoints.dart';
 import '../../../shared/empty_state.dart';
+import '../../../shared/record_tile.dart';
 import '../../../shared/theme.dart';
 import '../../../shared/workspace_frame.dart';
 import '../../../shared/workspace_header.dart';
@@ -126,12 +127,21 @@ class _KbPageState extends ConsumerState<KbPage> {
               final width = constraints.maxWidth;
               final split = AppBreakpoints.hasMasterDetail(context, width);
               final side = AppBreakpoints.hasSidePanel(context, width);
+              // 分栏时右侧不留空：没有选择就打开第一条。
+              if (split && !_detailDirty) {
+                final next = followSelection(
+                  _selectedEntryId,
+                  all: entries.map((item) => item.id),
+                  visible: visible.map((item) => item.id),
+                );
+                if (next != _selectedEntryId) _detailKey = GlobalKey();
+                _selectedEntryId = next;
+              }
               final selectedId = _selectedEntryId;
               return MasterDetailLayout(
                 header: WorkspaceHeader(
                   title: '资料库',
                   subtitle: '将零散资料整理成有结构、可关联、可检索的创作积累。',
-                  icon: Icons.inventory_2_outlined,
                   actions: [
                     OutlinedButton.icon(
                       onPressed: _openResearch,
@@ -173,7 +183,7 @@ class _KbPageState extends ConsumerState<KbPage> {
                   icon: Icons.menu_book_outlined,
                   title: entries.isEmpty ? '资料库还是空的' : '没有符合条件的条目',
                   hint: entries.isEmpty
-                      ? '通过入库向导粘贴文本或导入 TXT/MD 文件，AI 帮你清洗、分类、结构化入库。'
+                      ? '通过入库向导粘贴文本或导入 TXT/MD 文件，AI 帮你整理、分类、结构化入库。'
                       : '试试更短的关键词，或清除分类和关键词筛选。',
                   actionLabel: entries.isEmpty ? '打开入库向导' : '清除筛选',
                   onAction: entries.isEmpty ? _openWizard : _clearFilters,
@@ -220,30 +230,14 @@ class _KbPageState extends ConsumerState<KbPage> {
     showModalBottomSheet<void>(
       context: context,
       builder: (sheetContext) => SafeArea(
-        child: SingleChildScrollView(
-          child: Column(
-            children: [
-              ListTile(
-                title: const Text('全部条目'),
-                trailing: counts.isEmpty
-                    ? null
-                    : Text('${counts.values.fold<int>(0, (a, b) => a + b)}'),
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  setState(() => _selectedCategory = null);
-                },
-              ),
-              CategoryTreeView(
-                nodes: nodes,
-                directCounts: counts,
-                selectedPath: _selectedCategory,
-                onSelect: (path) {
-                  Navigator.of(sheetContext).pop();
-                  setState(() => _selectedCategory = path);
-                },
-              ),
-            ],
-          ),
+        child: _CategoryPane(
+          nodes: nodes,
+          counts: counts,
+          selectedCategory: _selectedCategory,
+          onSelect: (path) {
+            Navigator.of(sheetContext).pop();
+            setState(() => _selectedCategory = path);
+          },
         ),
       ),
     );
@@ -302,16 +296,18 @@ class _Filters extends StatelessWidget {
             ),
             const SizedBox(width: AppTheme.controlGap),
             IconButton.outlined(
-              tooltip: '关键词与语义检索',
+              tooltip: '深度检索（按意思找资料）',
               onPressed: onSearch,
               icon: const Icon(Icons.manage_search),
             ),
-            if (onSelectCategory != null)
+            if (onSelectCategory != null) ...[
+              const SizedBox(width: AppTheme.controlGap),
               IconButton.outlined(
                 tooltip: '按分类筛选',
                 onPressed: onSelectCategory,
                 icon: const Icon(Icons.account_tree_outlined),
               ),
+            ],
           ],
         ),
         Padding(
@@ -325,8 +321,8 @@ class _Filters extends StatelessWidget {
               children: [
                 Text(
                   filtered
-                      ? '${categoryLabel ?? '全部资料'} · $visibleCount / $entryCount 条'
-                      : '全部资料 · $entryCount 条收藏',
+                      ? '${categoryLabel ?? '全部资料'}：$visibleCount / $entryCount 条'
+                      : '共 $entryCount 条',
                   style: Theme.of(context).textTheme.labelMedium,
                 ),
                 PopupMenuButton<_EntrySort>(
@@ -339,7 +335,7 @@ class _Filters extends StatelessWidget {
                   ],
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
-                      vertical: AppTheme.panelGap,
+                      vertical: AppTheme.smallGap,
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -381,26 +377,34 @@ class _CategoryPane extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final total = counts.values.fold<int>(0, (a, b) => a + b);
-    return Column(
+    return ListView(
+      primary: false,
+      padding: const EdgeInsets.fromLTRB(
+        AppTheme.controlGap,
+        0,
+        AppTheme.controlGap,
+        AppTheme.panelGap,
+      ),
       children: [
-        ListTile(
-          dense: true,
-          visualDensity: VisualDensity.compact,
-          selected: selectedCategory == null,
-          title: Text('全部条目（$total）'),
-          onTap: () => onSelect(null),
-        ),
-        Expanded(
-          child: SingleChildScrollView(
-            primary: false,
-            child: CategoryTreeView(
-              nodes: nodes,
-              directCounts: counts,
-              selectedPath: selectedCategory,
-              onSelect: onSelect,
+        const SideNavHeading('分类'),
+        SideNavTile(
+          label: '全部资料',
+          count: counts.values.fold<int>(0, (a, b) => a + b),
+          leading: const SizedBox(
+            width: 28,
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Icon(Icons.inventory_2_outlined, size: 18),
             ),
           ),
+          selected: selectedCategory == null,
+          onTap: () => onSelect(null),
+        ),
+        CategoryTreeView(
+          nodes: nodes,
+          directCounts: counts,
+          selectedPath: selectedCategory,
+          onSelect: onSelect,
         ),
       ],
     );

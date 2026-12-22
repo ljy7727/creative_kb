@@ -2,45 +2,63 @@ import 'package:flutter/material.dart';
 
 import 'theme.dart';
 
-/// 只读标签 chips：超过 [maxVisible] 折叠为「+N」。各列表页复用。
+/// 标签组：超过 [maxVisible] 折叠为「+N」。[onTagTap] 为 null 时只读展示。
 class TagChipList extends StatelessWidget {
   const TagChipList({
     super.key,
     required this.tags,
-    this.maxVisible = 6,
+    this.maxVisible = 12,
     this.onTagTap,
-    this.spacing = AppTheme.controlGap,
-    this.runSpacing = AppTheme.controlGap,
   });
 
   final List<String> tags;
   final int maxVisible;
   final ValueChanged<String>? onTagTap;
-  final double spacing;
-  final double runSpacing;
 
   @override
   Widget build(BuildContext context) {
     if (tags.isEmpty) return const SizedBox.shrink();
-    final visible = tags.take(maxVisible).toList();
-    final hidden = tags.length - visible.length;
+    final hidden = tags.length - maxVisible;
     return Wrap(
-      spacing: spacing,
-      runSpacing: runSpacing,
+      spacing: 6,
+      runSpacing: 6,
       children: [
-        for (final tag in visible)
-          ActionChip(
-            label: Text(tag),
-            visualDensity: VisualDensity.compact,
-            onPressed: onTagTap == null ? null : () => onTagTap!(tag),
-          ),
+        for (final tag in tags.take(maxVisible))
+          _TagPill(tag, onTap: onTagTap == null ? null : () => onTagTap!(tag)),
         if (hidden > 0)
-          ActionChip(
-            label: Text('+$hidden'),
-            visualDensity: VisualDensity.compact,
-            onPressed: null,
+          Tooltip(
+            message: tags.skip(maxVisible).join('　'),
+            child: _TagPill('+$hidden'),
           ),
       ],
+    );
+  }
+}
+
+class _TagPill extends StatelessWidget {
+  const _TagPill(this.label, {this.onTap});
+
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surfaceContainer,
+      borderRadius: BorderRadius.circular(AppTheme.radiusSmall),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          child: Text(
+            label,
+            style: Theme.of(context).textTheme.labelMedium
+                ?.copyWith(color: scheme.onSurfaceVariant),
+          ),
+        ),
+      ),
     );
   }
 }

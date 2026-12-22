@@ -4,15 +4,11 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/dialogs.dart';
 import '../providers/settings_providers.dart';
 import '../services/backup_service.dart';
 import 'settings_section.dart';
 
-/// 发现新版本对话框：Release Notes（markdown）+ 下载并安装/前往下载。
-/// 实现见 core/update/update_dialog.dart（与启动自动检查共用）。
-// ---------------------------------------------------------------------------
-// 分组六：数据导出 / 导入（docs/02 模块E）
-// ---------------------------------------------------------------------------
 class DataSection extends ConsumerStatefulWidget {
   const DataSection({super.key});
 
@@ -29,7 +25,7 @@ class _DataSectionState extends ConsumerState<DataSection> {
     try {
       final service = await ref.read(backupServiceProvider.future);
       if (service == null) {
-        if (mounted) showSettingsToast(context, '数据目录不可用，无法导出');
+        if (mounted) showToast(context, '数据目录不可用，无法导出');
         return;
       }
       // 有密码本主密钥时询问是否用口令一并导出（否则换设备后密码本无法解开）。
@@ -49,7 +45,7 @@ class _DataSectionState extends ConsumerState<DataSection> {
         keyPassphrase: passphrase,
       );
       if (mounted) {
-        showSettingsToast(
+        showToast(
           context,
           passphrase == null
               ? '已导出到 ${file.path}'
@@ -57,7 +53,7 @@ class _DataSectionState extends ConsumerState<DataSection> {
         );
       }
     } catch (e) {
-      if (mounted) showSettingsToast(context, '导出失败：$e');
+      if (mounted) showToast(context, '导出失败：$e');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -69,7 +65,7 @@ class _DataSectionState extends ConsumerState<DataSection> {
     try {
       final service = await ref.read(backupServiceProvider.future);
       if (service == null) {
-        if (mounted) showSettingsToast(context, '数据目录不可用，无法导入');
+        if (mounted) showToast(context, '数据目录不可用，无法导入');
         return;
       }
       final picked = await FilePicker.pickFile(
@@ -141,9 +137,9 @@ class _DataSectionState extends ConsumerState<DataSection> {
         ),
       );
     } on BackupValidationException catch (e) {
-      if (mounted) showSettingsToast(context, e.toString());
+      if (mounted) showToast(context, e.toString());
     } catch (e) {
-      if (mounted) showSettingsToast(context, '导入失败：$e');
+      if (mounted) showToast(context, '导入失败：$e');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -152,11 +148,8 @@ class _DataSectionState extends ConsumerState<DataSection> {
   @override
   Widget build(BuildContext context) {
     return SettingsSection(
-      title: '数据导出 / 导入',
-      subtitle:
-          '导出 = SQLite 数据库 + Markdown 文档 + schemas + 备忘录图片 + 版本清单的 zip；'
-          '导入前会校验并自动备份当前数据，导入后需重启应用生效。'
-          '导出时可设置备份口令，密码本才能在其他设备上恢复。',
+      title: '数据备份',
+      subtitle: '把全部内容打包成一个文件。换电脑或重装后，从这个文件恢复。导入前会先自动备份现有数据。',
       children: [
         Wrap(
           spacing: 8,
@@ -165,7 +158,7 @@ class _DataSectionState extends ConsumerState<DataSection> {
             FilledButton.icon(
               onPressed: _busy ? null : _export,
               icon: const Icon(Icons.archive_outlined),
-              label: const Text('导出全部数据'),
+              label: const Text('导出备份'),
             ),
             OutlinedButton.icon(
               onPressed: _busy ? null : _import,

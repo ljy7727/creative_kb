@@ -373,4 +373,62 @@ void main() {
     runner.registerHandler('late', (ctx) async => ctx.result = '"ok"');
     expect((await runner.whenFinished(id)).status, QueueTaskStatus.success);
   });
+
+  test('heartbeat 顺延超时，总时长仍有硬上限', () async {
+    final runner = TaskRunner(
+      db,
+      sleep: noSleep,
+      taskTimeout: const Duration(milliseconds: 400),
+      maxDuration: const Duration(milliseconds: 1500),
+    );
+    runner.registerHandler('steady', (ctx) async {
+      for (var i = 0; i < 8; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        ctx.heartbeat();
+      }
+    });
+    var aborted = false;
+    runner.registerHandler('endless', (ctx) async {
+      try {
+        while (true) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          ctx.heartbeat();
+        }
+      } on TaskCancelledException {
+        aborted = true;
+        rethrow;
+      }
+    });
+    final steady = await runner.enqueue(module: 'kb', taskType: 'steady');
+    final endless = await runner.enqueue(module: 'kb', taskType: 'endless');
+
+    expect((await runner.whenFinished(steady)).status, QueueTaskStatus.success);
+    final row = await runner.whenFinished(endless);
+    expect(row.status, QueueTaskStatus.failed);
+    expect(row.error, contains('总时长'));
+    expect(row.retries, 0);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(aborted, isTrue, reason: '放弃后旧执行应在下一次 heartbeat 停下');
+  });
+
+  test('启动时清理 30 天前的已结束任务，保留近期与未完成的', () async {
+    Future<int> add(QueueTaskStatus status, int daysAgo) => db.taskQueueDao.add(
+      TaskQueueCompanion.insert(
+        module: 'kb',
+        taskType: 'old',
+        payload: '{}',
+        status: Value(status),
+        finishedAt: Value(DateTime.now().subtract(Duration(days: daysAgo))),
+      ),
+    );
+    final expired = await add(QueueTaskStatus.success, 31);
+    final recent = await add(QueueTaskStatus.failed, 3);
+    final pending = await add(QueueTaskStatus.pending, 90);
+
+    await TaskRunner(db, sleep: noSleep).start();
+
+    expect(await db.taskQueueDao.byId(expired), isNull);
+    expect(await db.taskQueueDao.byId(recent), isNotNull);
+    expect(await db.taskQueueDao.byId(pending), isNotNull);
+  });
 }

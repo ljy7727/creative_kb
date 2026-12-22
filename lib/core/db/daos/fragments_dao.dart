@@ -19,15 +19,6 @@ class FragmentsDao extends DatabaseAccessor<AppDatabase>
   Future<Fragment?> byId(int id) =>
       (select(fragments)..where((t) => t.id.equals(id))).getSingleOrNull();
 
-  /// 简易关键词检索：LIKE 命中标题或原文（docs/02 B2，量小不做 FTS）。
-  Future<List<Fragment>> search(String keyword) {
-    final pattern = '%$keyword%';
-    return (select(fragments)
-          ..where((t) => t.rawText.like(pattern) | t.title.like(pattern))
-          ..orderBy([(t) => OrderingTerm.desc(t.createdAt)]))
-        .get();
-  }
-
   Future<int> add(FragmentsCompanion entry) => into(fragments).insert(entry);
 
   Future<bool> updateRow(Fragment row) => update(fragments).replace(row);

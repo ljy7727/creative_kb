@@ -18,13 +18,6 @@ class PromptsDao extends DatabaseAccessor<AppDatabase> with _$PromptsDaoMixin {
   Future<Prompt?> byId(int id) =>
       (select(prompts)..where((t) => t.id.equals(id))).getSingleOrNull();
 
-  Future<List<Prompt>> search(String keyword) {
-    final pattern = '%$keyword%';
-    return (select(
-      prompts,
-    )..where((t) => t.title.like(pattern) | t.body.like(pattern))).get();
-  }
-
   Future<int> add(PromptsCompanion entry) => into(prompts).insert(entry);
 
   Future<bool> updateRow(Prompt row) => update(prompts).replace(row);

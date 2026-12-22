@@ -1,4 +1,6 @@
 // 契约层单测：JSON 契约解析/校验、围栏剥离、aiMeta、强度参数、标签工具。
+import 'package:creative_kb/core/llm/intensity.dart';
+import 'package:creative_kb/core/llm/json_extract.dart';
 import 'package:creative_kb/features/fragments/models/fragment_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -106,26 +108,26 @@ void main() {
   });
 
   group('强度参数与标签工具', () {
-    test('OptimizeParams 解析 intensity_presets.params（deep 档含 extra）', () {
-      final params = OptimizeParams.fromPresetJson(
+    test('IntensityParams 解析 intensity_presets.params（deep 档含 extra）', () {
+      final params = IntensityParams.fromJsonString(
         '{"temperature":0.5,"maxTokens":8192,"extra":{"stepByStep":true}}',
       );
       expect(params.temperature, 0.5);
       expect(params.maxTokens, 8192);
       expect(params.extra['stepByStep'], isTrue);
 
-      final broken = OptimizeParams.fromPresetJson('不是 JSON');
+      final broken = IntensityParams.fromJsonString('不是 JSON');
       expect(broken.temperature, isNull);
       expect(broken.maxTokens, isNull);
     });
 
-    test('cappedMaxTokens 以单次上限封顶（docs/02 A5）', () {
-      const params = OptimizeParams(temperature: 0.7, maxTokens: 8192);
-      expect(params.cappedMaxTokens(2048).maxTokens, 2048);
-      expect(params.cappedMaxTokens(0).maxTokens, 8192, reason: '无效上限不封顶');
-      expect(params.cappedMaxTokens(9999).maxTokens, 8192);
+    test('capped 以单次上限封顶（docs/02 A5）', () {
+      const params = IntensityParams(temperature: 0.7, maxTokens: 8192);
+      expect(params.capped(2048).maxTokens, 2048);
+      expect(params.capped(0).maxTokens, 8192, reason: '无效上限不封顶');
+      expect(params.capped(9999).maxTokens, 8192);
       expect(
-        const OptimizeParams().cappedMaxTokens(2048).maxTokens,
+        const IntensityParams().capped(2048).maxTokens,
         2048,
         reason: '预设未设上限时也要受单次上限约束',
       );
@@ -137,8 +139,8 @@ void main() {
         '#设定',
         '#历史-唐朝',
       ]);
-      expect(decodeTags('["#a","#b"]'), ['#a', '#b']);
-      expect(decodeTags('{broken'), isEmpty);
+      expect(decodeStringList('["#a","#b"]'), ['#a', '#b']);
+      expect(decodeStringList('{broken'), isEmpty);
       expect(encodeTags([' #a ', '#b', '']), '["#a","#b"]');
     });
   });

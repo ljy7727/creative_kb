@@ -29,6 +29,7 @@ class _ScriptedInvoker implements PromptAiInvoker {
 
   @override
   Future<String> invoke({
+    required PromptAiOperation operation,
     required String systemPrompt,
     required String userPrompt,
     required String intensityCode,
@@ -232,6 +233,7 @@ class _FailingInvoker implements PromptAiInvoker {
 
   @override
   Future<String> invoke({
+    required PromptAiOperation operation,
     required String systemPrompt,
     required String userPrompt,
     required String intensityCode,

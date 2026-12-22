@@ -31,6 +31,7 @@ class _PendingIngestTask extends KbIngestTask {
     required String rawText,
     required IntensityParams intensity,
     int? minMaxTokens,
+    bool Function()? isCancelled,
   }) => pending.future;
 }
 
@@ -164,7 +165,7 @@ void main() {
   testWidgets('320x568 空白输入禁止推进，键盘下输入与主要操作可达', (tester) async {
     smallScreen(tester);
     await pumpWizard(tester, initialText: '');
-    final next = find.widgetWithText(FilledButton, '下一步：AI 清洗');
+    final next = find.widgetWithText(FilledButton, '下一步：AI 整理');
     expect(tester.widget<FilledButton>(next).onPressed, isNull);
     await tester.enterText(find.byType(TextField), ' \n\t ');
     expect(tester.widget<FilledButton>(next).onPressed, isNull);
@@ -294,7 +295,7 @@ void main() {
     ) async {
       final pending = Completer<List<KbSchema>>();
       await pumpWizard(tester, pendingSchemas: pending.future);
-      await tapVisible(tester, find.text('下一步：AI 清洗'));
+      await tapVisible(tester, find.text('下一步：AI 整理'));
       await tester.tap(find.text('跳过 AI，手动整理'));
       await tester.pump();
       expect(
@@ -320,8 +321,8 @@ void main() {
   testWidgets('AI 等待期间退出，延迟结果不会重新打开映射或更新已销毁页面', (tester) async {
     final pending = Completer<KbIngestOutcome>();
     await pumpWizard(tester, task: _PendingIngestTask(db, pending));
-    await tapVisible(tester, find.text('下一步：AI 清洗'));
-    await tester.tap(find.text('AI 清洗并分类'));
+    await tapVisible(tester, find.text('下一步：AI 整理'));
+    await tester.tap(find.text('用 AI 整理'));
     await tester.pump();
     await tester.pumpWidget(const MaterialApp(home: Text('已退出')));
     pending.complete(

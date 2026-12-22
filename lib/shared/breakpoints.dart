@@ -20,6 +20,10 @@ class AppBreakpoints extends InheritedWidget {
   static bool hasSidePanel(BuildContext context, double available) =>
       shellWidth(context, available) >= labeledMin && available >= 760;
 
+  /// 一级页面两侧留白：标题与下方内容共用，保证左右对齐。
+  static double gutter(BuildContext context, double available) =>
+      shellWidth(context, available) >= labeledMin ? 24 : 16;
+
   @override
   bool updateShouldNotify(AppBreakpoints oldWidget) => oldWidget.width != width;
 }

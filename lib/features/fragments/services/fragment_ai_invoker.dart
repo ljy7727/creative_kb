@@ -14,6 +14,7 @@ import '../../../core/llm/model_availability.dart';
 import '../../../core/llm/providers.dart';
 import '../../../core/llm/structured_output.dart';
 import '../../../core/storage/secure_keys.dart';
+import '../../../core/tasks/task_runner.dart' show TaskCancelledException;
 import '../models/fragment_models.dart';
 
 /// 一次灵感优化 AI 调用的输入。
@@ -26,6 +27,7 @@ class FragmentAiRequest {
     required this.keyRef,
     required this.modelId,
     required this.params,
+    this.onActivity,
   });
 
   final String systemPrompt;
@@ -37,8 +39,11 @@ class FragmentAiRequest {
   final String keyRef;
   final String modelId;
 
-  /// 强度参数：temperature/maxTokens/extra（docs/02 A4）。
-  final OptimizeParams params;
+  /// 强度参数（docs/02 A4），maxTokens 已按单次上限封顶。
+  final IntensityParams params;
+
+  /// 收到流式片段时回调；抛 [TaskCancelledException] 即断开请求。
+  final void Function()? onActivity;
 }
 
 /// AI 调用回复：模型原始输出（应仅含 JSON）+ usage。
@@ -59,7 +64,7 @@ abstract interface class FragmentAiInvoker {
 }
 
 /// 供「AI 是否可用」提示用的统一文案（docs/00 验收2、docs/01 第四节）。
-const aiNotConfiguredMessage = '请先在设置中配置 API Key 并启用模型';
+const aiNotConfiguredMessage = '先到「设置 → 模型厂商」填写 API Key 并启用一个模型';
 
 /// docs/02 B2 输出契约对应的 Schema（与 parseOptimizeOutput 同一约定）。
 const fragmentContractSchema = StructSchema.object(
@@ -99,6 +104,7 @@ class StructuredOutputInvoker implements FragmentAiInvoker {
 
     var inputTokens = 0;
     var outputTokens = 0;
+    var receivedTokens = 0;
     final structured = StructuredOutput(client: _client);
     final StructuredResult<Map<String, dynamic>> result;
     try {
@@ -122,12 +128,21 @@ class StructuredOutputInvoker implements FragmentAiInvoker {
         onUsage: (usage) {
           inputTokens += usage.inputTokens;
           outputTokens += usage.outputTokens;
+          receivedTokens = 0;
         },
-        intensity: IntensityParams(
-          temperature: request.params.temperature,
-          maxTokens: request.params.maxTokens,
-          extra: request.params.extra,
-        ),
+        onDelta: (delta) => receivedTokens += estimateTokens(delta),
+        onActivity: request.onActivity,
+        intensity: request.params,
+      );
+    } on TaskCancelledException {
+      // 断开前已生成的部分厂商照常计费，按估算值上报。
+      throw FragmentOptimizeException(
+        '任务已取消',
+        inputTokens:
+            inputTokens +
+            estimateTokens(request.systemPrompt) +
+            estimateTokens(request.userPrompt),
+        outputTokens: outputTokens + receivedTokens,
       );
     } on LlmException catch (error) {
       throw FragmentOptimizeException(

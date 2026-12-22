@@ -47,7 +47,7 @@ void main() {
     expect(find.text('笏板场景'), findsOneWidget);
     expect(find.text('赛博城市'), findsOneWidget);
 
-    await tester.tap(find.text('AI 绘画'));
+    await tester.tap(find.text('AI 绘画').first);
     await tester.pumpAndSettle();
 
     expect(find.text('赛博城市'), findsOneWidget);

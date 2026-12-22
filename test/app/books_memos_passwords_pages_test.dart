@@ -88,7 +88,7 @@ void main() {
   testWidgets('备忘录按正文搜索，保留图片数与更新时间', (tester) async {
     await pumpPage(tester, const MemosPage());
     expect(find.textContaining('1 张图片'), findsOneWidget);
-    expect(find.textContaining('10-27 09:30'), findsOneWidget);
+    expect(find.textContaining('10月27日 09:30'), findsOneWidget);
     await tester.enterText(find.byType(TextField), '倒影');
     await tester.pumpAndSettle();
     expect(find.text('分镜笔记'), findsOneWidget);
@@ -104,7 +104,7 @@ void main() {
   testWidgets('密码本长名称不溢出，搜索不解密或展示字段与备注', (tester) async {
     await pumpPage(tester, const PasswordsPage());
     expect(find.text(password.name), findsOneWidget);
-    expect(find.textContaining('内容已加密'), findsOneWidget);
+    expect(find.textContaining('已加密'), findsOneWidget);
     expect(find.textContaining(password.fieldsEnc), findsNothing);
     expect(find.textContaining(password.noteEnc!), findsNothing);
     await tester.enterText(find.byType(TextField), password.fieldsEnc);

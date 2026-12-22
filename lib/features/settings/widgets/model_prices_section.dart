@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/tasks/cost_estimator.dart';
+import '../../../shared/dialogs.dart';
 import '../../../shared/theme.dart';
 import '../providers/settings_providers.dart';
 import 'settings_section.dart';
@@ -39,8 +40,7 @@ class ModelPricesSection extends ConsumerWidget {
       if (context.mounted) ref.invalidate(_pricesProvider);
     } catch (_) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('单价保存失败，请重试')));
+        showToast(context, '单价保存失败，请重试');
       }
     }
   }
@@ -49,7 +49,7 @@ class ModelPricesSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return SettingsSection(
       title: '模型单价',
-      subtitle: '覆盖内置参考价格，仅影响后续记账；未配置的模型沿用内置价格或显示「—」。',
+      subtitle: '用来估算费用。常见模型已有参考价，这里只需填你想改的，之后的调用按新价格算。',
       children: [
         ref
             .watch(_pricesProvider)
@@ -66,7 +66,7 @@ class ModelPricesSection extends ConsumerWidget {
                       contentPadding: EdgeInsets.zero,
                       title: Text(price.model, overflow: TextOverflow.ellipsis),
                       subtitle: Text(
-                        '输入 ${price.inputPerMillion} / 输出 ${price.outputPerMillion} 元',
+                        '每百万 token：输入 ${price.inputPerMillion} 元，输出 ${price.outputPerMillion} 元',
                       ),
                       onTap: () => _edit(context, ref, price),
                       trailing: IconButton(
@@ -88,9 +88,7 @@ class ModelPricesSection extends ConsumerWidget {
                             }
                           } catch (_) {
                             if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('恢复默认单价失败，请重试')),
-                              );
+                              showToast(context, '恢复默认单价失败，请重试');
                             }
                           }
                         },

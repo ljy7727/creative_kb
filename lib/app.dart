@@ -13,7 +13,13 @@ import 'features/prompts/pages/prompt_generate_page.dart';
 import 'features/prompts/pages/prompt_optimize_page.dart';
 import 'features/settings/providers/settings_providers.dart';
 import 'features/shell/app_shell.dart';
+import 'shared/breakpoints.dart';
 import 'shared/theme.dart';
+
+final _light = AppTheme.light();
+final _dark = AppTheme.dark();
+final _denseLight = AppTheme.light(dense: true);
+final _denseDark = AppTheme.dark(dense: true);
 
 /// 应用根：Material 3 主题（深青色系 seed）+ 中文本地化 + 响应式导航壳。
 class CreativeKbApp extends ConsumerWidget {
@@ -30,8 +36,8 @@ class CreativeKbApp extends ConsumerWidget {
     return MaterialApp(
       title: '创作知识库',
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.light(),
-      darkTheme: AppTheme.dark(),
+      theme: _light,
+      darkTheme: _dark,
       themeMode: themeMode,
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
@@ -41,6 +47,18 @@ class CreativeKbApp extends ConsumerWidget {
       supportedLocales: const [Locale('zh')],
       locale: const Locale('zh'),
       onGenerateRoute: onGenerateRoute,
+      // 桌面宽度用鼠标操作，控件收紧；窄屏保持触屏尺寸。
+      builder: (context, child) {
+        if (MediaQuery.sizeOf(context).width < AppBreakpoints.labeledMin) {
+          return child!;
+        }
+        return Theme(
+          data: Theme.of(context).brightness == Brightness.dark
+              ? _denseDark
+              : _denseLight,
+          child: child!,
+        );
+      },
       home: const AppShell(),
     );
   }

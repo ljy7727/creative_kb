@@ -58,12 +58,12 @@ abstract final class ModelContextTable {
 /// UI 需注明「自动识别，可手动修正」。
 abstract final class ModelTagger {
   static final RegExp _reasoning = RegExp(
-    r'reasoner|r1|thinking|o1|o3',
+    r'reasoner|thinking|(^|[-_/.])(r1|o[134])([-_.:]|$)',
     caseSensitive: false,
   );
   static final RegExp _embedding = RegExp(r'embed', caseSensitive: false);
   static final RegExp _vision = RegExp(
-    r'vl|vision|4v|omni',
+    r'vl([-_.:\d]|$)|vision|\dv([-_.:]|$)|omni',
     caseSensitive: false,
   );
 

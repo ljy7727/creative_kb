@@ -41,18 +41,10 @@ class UsagePage extends ConsumerWidget {
           ),
           child: CustomScrollView(
             slivers: [
-              SliverToBoxAdapter(
+              const SliverToBoxAdapter(
                 child: WorkspaceHeader(
                   title: '用量统计',
-                  subtitle: '了解每次 AI 调用的投入，让创作开销清晰可见。',
-                  icon: Icons.insights_outlined,
-                  actions: [
-                    OutlinedButton.icon(
-                      onPressed: refresh,
-                      icon: const Icon(Icons.refresh),
-                      label: const Text('刷新数据'),
-                    ),
-                  ],
+                  subtitle: 'AI 调用花了多少 token 和费用，都记在这里。',
                 ),
               ),
               SliverToBoxAdapter(
@@ -76,11 +68,20 @@ class UsagePage extends ConsumerWidget {
                       return const EmptyState(
                         icon: Icons.insights_outlined,
                         title: '暂无用量记录',
-                        hint: '执行 AI 任务后，这里将展示 token 用量、模块占比、模型分布与费用参考。',
+                        hint: '用过 AI 功能后，这里会显示用量和费用。',
                       );
                     }
                     return Padding(
-                      padding: AppTheme.scrollPadding(context),
+                      padding: AppTheme.scrollPadding(context).copyWith(
+                        left: AppBreakpoints.gutter(
+                          context,
+                          MediaQuery.sizeOf(context).width,
+                        ),
+                        right: AppBreakpoints.gutter(
+                          context,
+                          MediaQuery.sizeOf(context).width,
+                        ),
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -88,39 +89,48 @@ class UsagePage extends ConsumerWidget {
                           const SizedBox(height: AppTheme.sectionGap),
                           LayoutBuilder(
                             builder: (context, constraints) {
-                              final pie = _SectionCard(
-                                title: '按模块占比（输出 token）',
-                                child: UsagePieChart(data: data.outputByModule),
+                              final modules = _SectionCard(
+                                title: '各功能的输出 token',
+                                child: UsageBreakdown(
+                                  data: data.outputByModule,
+                                  labelOf: moduleLabel,
+                                ),
                               );
-                              final bar = _SectionCard(
-                                title: '按模型柱状（输出 token）',
-                                child: UsageBarChart(data: data.outputByModel),
+                              final models = _SectionCard(
+                                title: '各模型的输出 token',
+                                child: UsageBreakdown(data: data.outputByModel),
                               );
                               if (AppBreakpoints.hasSidePanel(
                                 context,
                                 constraints.maxWidth,
                               )) {
-                                return Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Expanded(child: pie),
-                                    const SizedBox(width: AppTheme.sectionGap),
-                                    Expanded(child: bar),
-                                  ],
+                                // 两张卡片等高。
+                                return IntrinsicHeight(
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Expanded(child: modules),
+                                      const SizedBox(
+                                        width: AppTheme.sectionGap,
+                                      ),
+                                      Expanded(child: models),
+                                    ],
+                                  ),
                                 );
                               }
                               return Column(
                                 children: [
-                                  pie,
+                                  modules,
                                   const SizedBox(height: AppTheme.sectionGap),
-                                  bar,
+                                  models,
                                 ],
                               );
                             },
                           ),
                           const SizedBox(height: AppTheme.sectionGap),
                           _SectionCard(
-                            title: '最近明细（最多 50 条，费用为参考估值）',
+                            title: '最近明细',
                             child: recent.when(
                               loading: () => const Padding(
                                 padding: EdgeInsets.all(AppTheme.gutter),
@@ -169,7 +179,7 @@ class _SectionCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(title, style: theme.textTheme.titleMedium),
+            Text(title, style: theme.textTheme.titleSmall),
             const SizedBox(height: AppTheme.panelGap),
             child,
           ],
@@ -190,7 +200,7 @@ class _SummaryCards extends StatelessWidget {
       _statCard(
         context,
         icon: Icons.today_outlined,
-        title: '今日 token',
+        title: '今日用量（token）',
         value: _intFormat.format(totals.todayTotal),
         subtitle:
             '输入 ${_intFormat.format(totals.todayInput)}'
@@ -199,7 +209,7 @@ class _SummaryCards extends StatelessWidget {
       _statCard(
         context,
         icon: Icons.layers_outlined,
-        title: '累计 token',
+        title: '累计用量（token）',
         value: _intFormat.format(totals.totalTokens),
         subtitle:
             '输入 ${_intFormat.format(totals.totalInput)}'
@@ -208,9 +218,9 @@ class _SummaryCards extends StatelessWidget {
       _statCard(
         context,
         icon: Icons.payments_outlined,
-        title: '费用参考（元）',
+        title: '累计费用（估算）',
         value: '¥${_fmtCost(totals.totalCost)}',
-        subtitle: '今日 ¥${_fmtCost(totals.todayCost)}（估值）',
+        subtitle: '今日 ¥${_fmtCost(totals.todayCost)}',
       ),
     ];
     return LayoutBuilder(
@@ -277,7 +287,6 @@ class _SummaryCards extends StatelessWidget {
                 value,
                 style: theme.textTheme.headlineSmall?.copyWith(
                   fontWeight: FontWeight.w700,
-                  color: theme.colorScheme.primary,
                 ),
               ),
             ),

@@ -1,17 +1,13 @@
 // 资料库「AI 搜集」管线（DeepSeek Search/Fetch）：
 // 检索词生成 → 联网搜索 → 可选抓取正文 → 汇总素材 → 复用 KbIngestTask 结构化。
 // 搜索/抓取消耗 DeepSeek API（不计 token）；检索词与结构化调用计入 usage_log。
-import 'dart:convert';
-
-import 'package:drift/drift.dart';
-
-import '../../../core/db/app_setting_keys.dart';
 import '../../../core/db/database.dart';
 import '../../../core/llm/deepseek_tools.dart';
+import '../../../core/llm/json_extract.dart';
 import '../../../core/llm/llm_client.dart';
 import '../../../core/llm/providers.dart';
 import '../../../core/storage/secure_keys.dart';
-import '../../../core/tasks/cost_estimator.dart';
+import '../../../core/tasks/usage_ledger.dart';
 import 'kb_ingest_task.dart';
 
 /// 一次 AI 搜集的结果。
@@ -56,7 +52,8 @@ class KbResearchService {
     LlmClient? client,
     SecureKeys? secureKeys,
   }) : _client = client ?? OpenAiCompatLlmClient(),
-       _secureKeys = secureKeys ?? SecureKeys();
+       _secureKeys = secureKeys ?? SecureKeys(),
+       _ledger = UsageLedger(_db);
 
   static const module = 'kb';
   static const taskType = 'kb_research';
@@ -73,6 +70,7 @@ class KbResearchService {
   final KbIngestTask ingest;
   final LlmClient _client;
   final SecureKeys _secureKeys;
+  final UsageLedger _ledger;
 
   Future<KbResearchOutcome> run({
     required String topic,
@@ -90,28 +88,13 @@ class KbResearchService {
     if (cancelled()) return _cancelled();
 
     // —— 额度防护（与 KbIngestTask 同语义：日上限 ≤ 已用即拦截并留痕）
-    final settings = await _db.appSettingsDao.getAll();
-    final dailyMax = int.tryParse(
-      settings[AppSettingKeys.dailyMaxTokens] ?? '',
+    final blocked = await _ledger.blockIfExceeded(
+      module: module,
+      taskType: taskType,
+      presetCode: intensity.code,
     );
-    if (dailyMax != null && dailyMax > 0) {
-      final today = await _db.usageLogDao.todayTokens();
-      if (today >= dailyMax) {
-        await _logUsage(
-          providerName: '-',
-          model: '-',
-          presetCode: intensity.code,
-          inputTokens: 0,
-          outputTokens: 0,
-          durationMs: 0,
-          status: UsageStatus.blocked,
-          error: '今日额度已用尽（$today/$dailyMax），任务被拦截',
-        );
-        return const KbResearchOutcome(
-          blocked: true,
-          error: '今日 token 额度已用尽，可在设置中调整限额',
-        );
-      }
+    if (blocked != null) {
+      return KbResearchOutcome(blocked: true, error: blocked);
     }
 
     // —— 解析 DeepSeek 厂商与模型（搜索/抓取仅 DeepSeek 提供）
@@ -128,15 +111,6 @@ class KbResearchService {
       );
     }
 
-    var maxTokens = intensity.maxTokens;
-    final singleMax = int.tryParse(
-      settings[AppSettingKeys.singleTaskMaxTokens] ?? '',
-    );
-    if (singleMax != null &&
-        singleMax > 0 &&
-        (maxTokens == null || maxTokens > singleMax)) {
-      maxTokens = singleMax;
-    }
     final provider = ProviderConfig(
       name: picked.$1.name,
       baseUrl: picked.$1.baseUrl,
@@ -160,12 +134,14 @@ class KbResearchService {
           ChatMessage.user(trimmedTopic),
         ],
         temperature: 0.4,
-        maxTokens: maxTokens != null && maxTokens < 512 ? maxTokens : 512,
+        maxTokens: await _ledger.capMaxTokens(1024),
       );
       inputTokens += completion.usage.inputTokens;
       outputTokens += completion.usage.outputTokens;
       queries = _parseQueries(completion.content, trimmedTopic);
-      await _logUsage(
+      await _ledger.record(
+        module: module,
+        taskType: taskType,
         providerName: picked.$1.name,
         model: model,
         presetCode: intensity.code,
@@ -175,7 +151,9 @@ class KbResearchService {
         status: UsageStatus.ok,
       );
     } catch (e) {
-      await _logUsage(
+      await _ledger.record(
+        module: module,
+        taskType: taskType,
         providerName: picked.$1.name,
         model: model,
         presetCode: intensity.code,
@@ -272,7 +250,15 @@ class KbResearchService {
       rawText: material,
       intensity: intensity,
       minMaxTokens: 8192,
+      isCancelled: isCancelled,
     );
+    if (outcome.cancelled) {
+      return _cancelled(
+        queries: queries,
+        items: collected,
+        fetchedPages: fetched.length,
+      );
+    }
     return KbResearchOutcome(
       ingest: outcome,
       error: outcome.error,
@@ -309,45 +295,29 @@ class KbResearchService {
       final models = await _db.modelsDao.activeByProvider(provider.id);
       final usable = [
         for (final model in models)
-          if (!_tagsOf(model.tags).contains('embedding')) model,
+          if (!decodeStringList(model.tags).contains('embedding')) model,
       ];
       if (usable.isNotEmpty) return (provider, usable.first);
     }
     return null;
   }
 
-  List<String> _tagsOf(String raw) {
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is List) return [for (final tag in decoded) '$tag'];
-    } catch (_) {
-      // tags 损坏按空处理。
-    }
-    return const [];
-  }
-
   List<String> _parseQueries(String raw, String fallback) {
-    var text = raw.trim();
-    final fenced = RegExp(r'```(?:json)?\s*([\s\S]*?)```').firstMatch(text);
-    if (fenced != null) text = fenced.group(1)!.trim();
-    try {
-      final decoded = jsonDecode(text);
-      final Object? list = decoded is Map ? decoded['queries'] : decoded;
-      if (list is List) {
-        final queries = <String>[];
-        for (final entry in list) {
-          final query = entry is Map ? '${entry['query'] ?? ''}' : '$entry';
-          final trimmed = query.trim();
-          if (trimmed.isNotEmpty && !queries.contains(trimmed)) {
-            queries.add(trimmed);
-          }
-          if (queries.length >= 5) break;
+    final decoded = extractJson(raw).value;
+    final Object? list = decoded is Map ? decoded['queries'] : decoded;
+    if (list is List) {
+      final queries = <String>[];
+      for (final entry in list) {
+        final query = entry is Map ? '${entry['query'] ?? ''}' : '$entry';
+        final trimmed = query.trim();
+        if (trimmed.isNotEmpty && !queries.contains(trimmed)) {
+          queries.add(trimmed);
         }
-        if (queries.isNotEmpty) return queries;
+        if (queries.length >= 5) break;
       }
-    } catch (_) {
-      // 解析失败走兜底：直接用主题检索。
+      if (queries.isNotEmpty) return queries;
     }
+    // 解析失败走兜底：直接用主题检索。
     return [fallback];
   }
 
@@ -408,40 +378,6 @@ class KbResearchService {
   String _truncate(String text, int cap) {
     final trimmed = text.trim();
     return trimmed.length <= cap ? trimmed : '${trimmed.substring(0, cap)}…';
-  }
-
-  Future<void> _logUsage({
-    required String providerName,
-    required String model,
-    required String presetCode,
-    required int inputTokens,
-    required int outputTokens,
-    required int durationMs,
-    required UsageStatus status,
-    String? error,
-  }) async {
-    final cost = status == UsageStatus.ok && model != '-'
-        ? await CostEstimator(_db).estimate(
-            modelId: model,
-            inputTokens: inputTokens,
-            outputTokens: outputTokens,
-          )
-        : null;
-    return _db.usageLogDao.add(
-      UsageLogsCompanion.insert(
-        module: module,
-        taskType: taskType,
-        providerName: providerName,
-        model: model,
-        presetCode: Value(presetCode),
-        inputTokens: Value(inputTokens),
-        outputTokens: Value(outputTokens),
-        costEstimate: Value(cost),
-        durationMs: Value(durationMs),
-        status: status,
-        error: Value(error),
-      ),
-    );
   }
 
   /// 检索词生成提示词（只输出 JSON，解析失败时回退主题原文检索）。

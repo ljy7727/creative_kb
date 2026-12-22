@@ -26,13 +26,17 @@ class FakeKbAiGateway implements KbAiGateway {
     required String system,
     required String user,
     double? temperature,
+    double? topP,
     int? maxTokens,
+    Map<String, dynamic>? extra,
+    void Function(String delta)? onDelta,
   }) async {
     completeCalls++;
     lastSystem = system;
     lastUser = user;
     lastTemperature = temperature;
     lastMaxTokens = maxTokens;
+    onDelta?.call(_responses.first);
     return KbAiCompletion(
       text: _responses.removeFirst(),
       model: 'deepseek-chat',
@@ -41,6 +45,10 @@ class FakeKbAiGateway implements KbAiGateway {
       outputTokens: 200,
     );
   }
+
+  @override
+  Future<({String providerName, String model})?> currentModel() async =>
+      (providerName: 'DeepSeek', model: 'deepseek-chat');
 
   @override
   Future<List<double>> embed({

@@ -6,8 +6,9 @@ import 'package:flutter/services.dart' show Clipboard;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/db/database.dart';
-import '../../../core/llm/llm_client.dart' show LlmException;
+import '../../../core/llm/json_extract.dart';
 import '../../../core/llm/providers.dart';
+import '../../../shared/dialogs.dart';
 import '../../../shared/theme.dart';
 import '../providers/settings_providers.dart';
 import 'settings_section.dart';
@@ -20,25 +21,21 @@ class ProvidersSection extends ConsumerWidget {
     final providers =
         ref.watch(providersStreamProvider).value ?? const <ProviderRow>[];
     return SettingsSection(
-      title: '厂商与 API Key',
-      subtitle:
-          'Key 只写入系统安全存储（Windows 凭据管理器 / Android Keystore），'
-          '数据库仅保存引用名。模型标签为自动识别，可手动修正。',
+      title: '模型厂商',
+      subtitle: 'AI 功能要用到的服务商和密钥（API Key）。密钥只存在这台设备的系统安全存储里，不会进数据库和备份。',
       children: [
         if (providers.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: AppTheme.controlGap),
-            child: Text('尚未配置厂商。添加一个厂商并填入 API Key 后即可使用 AI 功能。'),
+            child: Text('还没有厂商。添加一个并填好 API Key，就能使用 AI 功能。'),
           ),
         for (final provider in providers)
           _ProviderTile(key: ValueKey(provider.id), provider: provider),
-        Align(
-          alignment: Alignment.centerRight,
-          child: FilledButton.tonalIcon(
-            onPressed: () => _showAddProviderDialog(context, ref),
-            icon: const Icon(Icons.add),
-            label: const Text('添加厂商'),
-          ),
+        const SizedBox(height: AppTheme.controlGap),
+        OutlinedButton.icon(
+          onPressed: () => _showAddProviderDialog(context, ref),
+          icon: const Icon(Icons.add),
+          label: const Text('添加厂商'),
         ),
       ],
     );
@@ -70,7 +67,7 @@ class _ProviderTileState extends ConsumerState<_ProviderTile> {
   Future<void> _saveKey() async {
     final key = _keyController.text.trim();
     if (key.isEmpty) {
-      showSettingsToast(context, '请先输入 API Key');
+      showToast(context, '请先输入 API Key');
       return;
     }
     setState(() => _savingKey = true);
@@ -98,9 +95,9 @@ class _ProviderTileState extends ConsumerState<_ProviderTile> {
             .updateRow(_provider.copyWith(keyRef: Value<String?>(keyRef)));
       }
       _keyController.clear();
-      if (mounted) showSettingsToast(context, 'Key 已保存到安全存储');
+      if (mounted) showToast(context, 'API Key 已保存');
     } catch (e) {
-      if (mounted) showSettingsToast(context, '保存失败：$e');
+      if (mounted) showToast(context, '保存失败：$e');
     } finally {
       if (mounted) setState(() => _savingKey = false);
     }
@@ -116,7 +113,7 @@ class _ProviderTileState extends ConsumerState<_ProviderTile> {
           : await ref.read(secureKeysProvider).read(keyRef);
       if (apiKey == null || apiKey.isEmpty) {
         if (!mounted) return;
-        showSettingsToast(context, '请先保存该厂商的 API Key');
+        showToast(context, '请先保存该厂商的 API Key');
         return;
       }
       final count = await ref
@@ -129,51 +126,37 @@ class _ProviderTileState extends ConsumerState<_ProviderTile> {
             ),
             providerId: _provider.id,
           );
-      if (mounted) showSettingsToast(context, '已拉取 ${count.length} 个模型并自动打标签');
+      if (mounted) showToast(context, '已获取 ${count.length} 个模型');
     } catch (e) {
-      if (mounted) {
-        // 类型化 LLM 异常展示中文 message，不再暴露 LlmXxxException 类名。
-        final detail = e is LlmException ? e.message : '$e';
-        showSettingsToast(context, '拉取失败：$detail');
-      }
+      if (mounted) showToast(context, '拉取失败：$e');
     } finally {
       if (mounted) setState(() => _pulling = false);
     }
   }
 
   Future<void> _deleteProvider() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('删除厂商？'),
-        content: Text('将同时删除 ${_provider.name} 的模型列表与已存 Key。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+    final confirmed = await confirmDanger(
+      context,
+      title: '删除厂商「${_provider.name}」？',
+      message: '它的模型列表和已保存的 API Key 会一起删除。',
     );
-    if (confirmed != true) return;
+    if (!confirmed) return;
     final db = ref.read(settingsDbProvider)!;
-    await db.modelsDao.removeByProvider(_provider.id);
     final keyRef = _provider.keyRef;
     final shared =
         keyRef != null &&
-        (await ref.read(settingsDbProvider)!.providersDao.getAll()).any(
+        (await db.providersDao.getAll()).any(
           (row) => row.id != _provider.id && row.keyRef == keyRef,
         );
     // 旧版本可能让两个厂商共用引用名：仍有人用时不删 Key。
     if (keyRef != null && keyRef.isNotEmpty && !shared) {
       await ref.read(secureKeysProvider).delete(keyRef);
     }
-    await db.providersDao.remove(_provider.id);
-    if (mounted) showSettingsToast(context, '已删除厂商');
+    await db.transaction(() async {
+      await db.modelsDao.removeByProvider(_provider.id);
+      await db.providersDao.remove(_provider.id);
+    });
+    if (mounted) showToast(context, '已删除厂商');
   }
 
   @override
@@ -182,21 +165,17 @@ class _ProviderTileState extends ConsumerState<_ProviderTile> {
     final models = modelsAsync.value ?? const <ModelRow>[];
     final hasKey = _provider.keyRef != null && _provider.keyRef!.isNotEmpty;
     return ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      shape: const Border(),
       title: Text(_provider.name),
       subtitle: Text(
-        '${_provider.baseUrl}\n'
-        '${hasKey ? '已配置 Key' : '未配置 Key'} · ${models.length} 个模型',
-        maxLines: 2,
+        hasKey ? '${models.length} 个模型 · ${_provider.baseUrl}' : '还没有填 API Key',
+        maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppTheme.sectionGap,
-            0,
-            AppTheme.sectionGap,
-            AppTheme.panelGap,
-          ),
+          padding: const EdgeInsets.symmetric(vertical: AppTheme.controlGap),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -211,8 +190,6 @@ class _ProviderTileState extends ConsumerState<_ProviderTile> {
                     enableSuggestions: false,
                     decoration: InputDecoration(
                       labelText: 'API Key',
-                      border: const OutlineInputBorder(),
-                      isDense: true,
                       suffixIcon: IconButton(
                         tooltip: '从剪贴板粘贴',
                         icon: const Icon(Icons.content_paste),
@@ -254,7 +231,7 @@ class _ProviderTileState extends ConsumerState<_ProviderTile> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.cloud_download_outlined),
-                    label: const Text('拉取模型'),
+                    label: const Text('获取模型列表'),
                   ),
                   TextButton.icon(
                     onPressed: _deleteProvider,
@@ -267,7 +244,7 @@ class _ProviderTileState extends ConsumerState<_ProviderTile> {
               if (models.isEmpty)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: AppTheme.controlGap),
-                  child: Text('尚未拉取模型。保存 Key 后点「拉取模型」。'),
+                  child: Text('还没有模型。保存 Key 后点「获取模型列表」。'),
                 )
               else
                 for (final model in models)
@@ -294,21 +271,13 @@ class _ModelTileState extends ConsumerState<_ModelTile> {
     'general': '通用',
     'reasoning': '推理',
     'long_context': '长上下文',
-    'embedding': '向量化',
-    'vision': '视觉',
+    'embedding': '语义检索',
+    'vision': '识图',
   };
 
   ModelRow get _model => widget.model;
 
-  List<String> get _tags {
-    try {
-      final decoded = jsonDecode(_model.tags);
-      if (decoded is List) return [for (final t in decoded) '$t'];
-    } on FormatException {
-      // tags 损坏按空处理。
-    }
-    return const [];
-  }
+  List<String> get _tags => decodeStringList(_model.tags);
 
   Future<void> _toggleActive(bool value) async {
     await ref.read(settingsDbProvider)!.modelsDao.setActive(_model.id, value);
@@ -321,16 +290,15 @@ class _ModelTileState extends ConsumerState<_ModelTile> {
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => AlertDialog(
           scrollable: true,
-          title: const Text('模型标签'),
+          title: const Text('模型用途'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('自动识别，可手动修正'),
+              const Text('根据模型名称自动识别，不对可以改。'),
               for (final entry in _allTags.entries)
                 CheckboxListTile(
                   dense: true,
                   title: Text(entry.value),
-                  subtitle: Text(entry.key),
                   value: selected.contains(entry.key),
                   onChanged: (checked) => setDialogState(() {
                     if (checked == true) {
@@ -365,134 +333,159 @@ class _ModelTileState extends ConsumerState<_ModelTile> {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: InkWell(
-            onTap: _editTags,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: AppTheme.smallGap),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    _model.displayName,
-                    style: TextStyle(
-                      decoration: _model.isActive
-                          ? null
-                          : TextDecoration.lineThrough,
-                    ),
-                  ),
-                  Wrap(
-                    spacing: AppTheme.smallGap,
-                    children: [
-                      for (final tag in _tags)
-                        Chip(
-                          label: Text(
-                            _allTags[tag] ?? tag,
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                          visualDensity: VisualDensity.compact,
-                          padding: EdgeInsets.zero,
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
+    final tags = _tags;
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(
+        _model.displayName,
+        style: _model.isActive
+            ? null
+            : TextStyle(color: AppTheme.tertiaryTextColor(context)),
+      ),
+      subtitle: tags.isEmpty
+          ? null
+          : Text(tags.map((tag) => _allTags[tag] ?? tag).join(' · ')),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            tooltip: '修改用途',
+            onPressed: _editTags,
+            icon: const Icon(Icons.sell_outlined, size: 18),
           ),
-        ),
-        Switch(value: _model.isActive, onChanged: _toggleActive),
-      ],
+          Tooltip(
+            message: _model.isActive ? '已启用' : '已停用',
+            child: Switch(value: _model.isActive, onChanged: _toggleActive),
+          ),
+        ],
+      ),
     );
   }
 }
 
-Future<void> _showAddProviderDialog(BuildContext context, WidgetRef ref) async {
-  var preset = ProviderPreset.deepseek;
-  final nameController = TextEditingController(text: preset.displayName);
-  final baseUrlController = TextEditingController(text: preset.baseUrl);
-  final keyController = TextEditingController();
-  final confirmed = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) => StatefulBuilder(
-      builder: (dialogContext, setDialogState) => AlertDialog(
-        scrollable: true,
-        title: const Text('添加厂商'),
-        content: Column(
+typedef _NewProvider = ({
+  ProviderPreset preset,
+  String name,
+  String baseUrl,
+  String key,
+});
+
+class _AddProviderDialog extends StatefulWidget {
+  const _AddProviderDialog();
+
+  @override
+  State<_AddProviderDialog> createState() => _AddProviderDialogState();
+}
+
+class _AddProviderDialogState extends State<_AddProviderDialog> {
+  final _form = GlobalKey<FormState>();
+  var _preset = ProviderPreset.deepseek;
+  late final _name = TextEditingController(text: _preset.displayName);
+  late final _baseUrl = TextEditingController(text: _preset.baseUrl);
+  final _key = TextEditingController();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _baseUrl.dispose();
+    _key.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (!_form.currentState!.validate()) return;
+    Navigator.of(context).pop((
+      preset: _preset,
+      name: _name.text.trim(),
+      baseUrl: _baseUrl.text.trim(),
+      key: _key.text.trim(),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('添加厂商'),
+    content: SizedBox(
+      width: 440,
+      child: Form(
+        key: _form,
+        child: Column(
           mainAxisSize: MainAxisSize.min,
+          spacing: AppTheme.panelGap,
           children: [
             DropdownButtonFormField<ProviderPreset>(
+              style: Theme.of(context).textTheme.bodyMedium,
               isExpanded: true,
-              initialValue: preset,
-              decoration: const InputDecoration(labelText: '预设'),
+              initialValue: _preset,
+              decoration: const InputDecoration(labelText: '厂商'),
               items: [
-                for (final p in ProviderPreset.values)
+                for (final preset in ProviderPreset.values)
                   DropdownMenuItem(
-                    value: p,
-                    child: Text(p.displayName, overflow: TextOverflow.ellipsis),
+                    value: preset,
+                    child: Text(
+                      preset.displayName,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
               ],
-              onChanged: (value) => setDialogState(() {
-                preset = value ?? ProviderPreset.custom;
-                nameController.text = preset.displayName;
-                baseUrlController.text = preset.baseUrl;
-              }),
+              onChanged: (value) {
+                _preset = value ?? ProviderPreset.custom;
+                _name.text = _preset.displayName;
+                _baseUrl.text = _preset.baseUrl;
+              },
             ),
-            TextField(
-              controller: nameController,
-              decoration: const InputDecoration(labelText: '名称'),
+            TextFormField(
+              controller: _name,
+              decoration: const InputDecoration(labelText: '显示名称'),
+              validator: (value) =>
+                  (value?.trim().isEmpty ?? true) ? '请填写名称' : null,
             ),
-            TextField(
-              controller: baseUrlController,
+            TextFormField(
+              controller: _baseUrl,
               decoration: const InputDecoration(
-                labelText: 'Base URL（OpenAI 兼容根路径）',
+                labelText: '接口地址',
+                helperText: '选好厂商会自动填写，一般不用改',
               ),
+              validator: (value) => (value?.trim().isEmpty ?? true)
+                  ? '请填写接口地址'
+                  : validateProviderBaseUrl(value!.trim()),
             ),
-            TextField(
-              controller: keyController,
-              obscureText: false,
+            TextFormField(
+              controller: _key,
               autocorrect: false,
               enableSuggestions: false,
               decoration: InputDecoration(
-                labelText: 'API Key（可稍后在列表中填写）',
+                labelText: 'API Key（可以稍后再填）',
                 suffixIcon: IconButton(
                   tooltip: '从剪贴板粘贴',
                   icon: const Icon(Icons.content_paste),
-                  onPressed: () => _pasteKey(keyController),
+                  onPressed: () => _pasteKey(_key),
                 ),
               ),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('添加'),
-          ),
-        ],
       ),
     ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: const Text('取消'),
+      ),
+      FilledButton(onPressed: _submit, child: const Text('添加')),
+    ],
   );
-  if (confirmed != true) return;
-  if (!context.mounted) return;
-  final name = nameController.text.trim();
-  final baseUrl = baseUrlController.text.trim();
-  if (name.isEmpty || baseUrl.isEmpty) {
-    showSettingsToast(context, '名称与 Base URL 不能为空');
-    return;
-  }
-  final urlIssue = validateProviderBaseUrl(baseUrl);
-  if (urlIssue != null) {
-    showSettingsToast(context, urlIssue);
-    return;
-  }
+}
+
+Future<void> _showAddProviderDialog(BuildContext context, WidgetRef ref) async {
+  final added = await showDialog<_NewProvider>(
+    context: context,
+    builder: (_) => const _AddProviderDialog(),
+  );
+  if (added == null || !context.mounted) return;
+  final (:preset, :name, :baseUrl, :key) = added;
   final db = ref.read(settingsDbProvider)!;
-  final key = keyController.text.trim();
   // 没填 Key 就不写引用名，避免列表误判为「已配置」。
   final keyRef = key.isEmpty
       ? null
@@ -515,7 +508,7 @@ Future<void> _showAddProviderDialog(BuildContext context, WidgetRef ref) async {
   if (keyRef != null) {
     await ref.read(secureKeysProvider).save(keyRef, key);
   }
-  if (context.mounted) showSettingsToast(context, '已添加厂商，可点「拉取模型」获取模型列表');
+  if (context.mounted) showToast(context, '已添加厂商，展开后点「获取模型列表」');
 }
 
 /// 从剪贴板粘贴到 API Key 输入框（安全键盘禁用复制时的替代入口）。

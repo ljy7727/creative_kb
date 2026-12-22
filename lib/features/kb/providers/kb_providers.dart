@@ -112,6 +112,16 @@ final kbEntriesStreamProvider = StreamProvider<List<KbEntry>>((ref) {
   return db.kbEntriesDao.watchAll();
 });
 
+/// 单条资料；不存在或被删除时为 null。
+final kbEntryByIdProvider = StreamProvider.autoDispose.family<KbEntry?, int>((
+  ref,
+  id,
+) {
+  final db = ref.watch(kbDbProvider);
+  if (db == null) return const Stream.empty();
+  return db.kbEntriesDao.watchById(id);
+});
+
 final kbCategoriesStreamProvider = StreamProvider<List<KbCategory>>((ref) {
   final db = ref.watch(kbDbProvider);
   if (db == null) return const Stream.empty();
@@ -135,14 +145,6 @@ final quickIngestProvider = StreamProvider<bool>((ref) {
   return db.appSettingsDao
       .watch(AppSettingKeys.quickIngest)
       .map((value) => value == 'true');
-});
-
-final intensityPresetsStreamProvider = StreamProvider<List<IntensityPreset>>((
-  ref,
-) {
-  final db = ref.watch(kbDbProvider);
-  if (db == null) return const Stream.empty();
-  return db.intensityPresetsDao.watchAll();
 });
 
 /// 嵌入模型配置；null = 未配置（检索降级纯 FTS，docs/00 D7）。

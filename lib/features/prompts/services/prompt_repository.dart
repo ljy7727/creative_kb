@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 
 import '../../../core/db/database.dart';
+import '../../../core/db/like.dart';
 import '../models/prompt_models.dart';
 
 /// 模块C 数据访问封装：prompts 与 prompt_versions 的一致性维护（首版本、
@@ -47,9 +48,10 @@ class PromptRepository {
     }
     final trimmed = keyword.trim();
     if (trimmed.isNotEmpty) {
-      final pattern = '%$trimmed%';
+      final pattern = '%${escapeLike(trimmed)}%';
       final keywordCondition =
-          table.title.like(pattern) | table.body.like(pattern);
+          table.title.like(pattern, escapeChar: r'\') |
+          table.body.like(pattern, escapeChar: r'\');
       condition = condition == null
           ? keywordCondition
           : condition & keywordCondition;
@@ -150,10 +152,20 @@ class PromptRepository {
     if (version == null || version.promptId != promptId) {
       throw StateError('版本不存在：#$versionId');
     }
+    final id = _db.promptVersions.id;
+    final count = id.count();
+    final row =
+        await (_db.selectOnly(_db.promptVersions)
+              ..addColumns([count])
+              ..where(
+                _db.promptVersions.promptId.equals(promptId) &
+                    id.isSmallerOrEqualValue(versionId),
+              ))
+            .getSingle();
     await saveNewVersion(
       promptId: promptId,
       body: version.body,
-      note: '回滚自版本 #${version.id}',
+      note: '回滚自第 ${row.read(count)} 版',
     );
   }
 

@@ -50,6 +50,13 @@ void main() {
       expect(ModelTagger.tag('GLM-4-Flash').first, 'general');
     });
 
+    test('名称片段不误判为推理或视觉模型', () {
+      expect(ModelTagger.tag('pro1-chat').first, 'general');
+      expect(ModelTagger.tag('yi-r10b').first, 'general');
+      expect(ModelTagger.tag('deepseek-v3').first, 'general');
+      expect(ModelTagger.tag('glm-4v-plus').first, 'vision');
+    });
+
     test('含 embed → embedding（不再叠加其他标签）', () {
       expect(ModelTagger.tag('text-embedding-v3'), ['embedding']);
       expect(ModelTagger.tag('embedding-3'), ['embedding']);

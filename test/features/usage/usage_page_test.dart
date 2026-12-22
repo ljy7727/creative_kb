@@ -67,12 +67,12 @@ void main() {
     await pumpPage(tester);
 
     expect(find.text('用量统计'), findsOneWidget);
-    expect(find.text('今日 token'), findsOneWidget);
-    expect(find.text('累计 token'), findsOneWidget);
+    expect(find.text('今日用量（token）'), findsOneWidget);
+    expect(find.text('累计用量（token）'), findsOneWidget);
     // 今日 1000+500=1500，累计相同。
     expect(find.text('1,500'), findsNWidgets(2));
-    expect(find.text('按模块占比（输出 token）'), findsOneWidget);
-    expect(find.text('按模型柱状（输出 token）'), findsOneWidget);
+    expect(find.text('各功能的输出 token'), findsOneWidget);
+    expect(find.text('各模型的输出 token'), findsOneWidget);
     expect(find.textContaining('最近明细'), findsOneWidget);
     // 明细行与状态 chips。
     expect(find.text('deepseek-chat'), findsWidgets);

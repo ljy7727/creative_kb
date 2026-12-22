@@ -1,12 +1,15 @@
-import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/dialogs.dart';
+import '../../../shared/theme.dart';
 import '../../kb/models/kb_schema.dart';
 import '../../kb/providers/kb_providers.dart'
     show schemaDirProvider, schemaRegistryProvider;
 import '../../kb/services/schema_registry.dart';
+import '../pages/schema_edit_page.dart';
 import 'settings_section.dart';
 
 class SchemaSection extends ConsumerWidget {
@@ -16,59 +19,54 @@ class SchemaSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final schemasAsync = ref.watch(schemaRegistryProvider);
     return SettingsSection(
-      title: 'Schema 注册表',
-      subtitle: '入库向导的扩展字段模板，JSON 文件存于应用数据目录 schemas/，保存即热加载。',
+      title: '资料模板',
+      subtitle: '决定不同类型的资料有哪些额外字段，例如人物的门派、修为。',
       children: [
         schemasAsync.when(
-          loading: () =>
-              const Padding(padding: EdgeInsets.all(8), child: Text('读取中…')),
+          skipLoadingOnReload: true,
+          loading: () => const Text('读取中…'),
           error: (error, _) => Text('读取失败：$error'),
           data: (schemas) => Column(
             children: [
               for (final schema in schemas)
                 ListTile(
-                  dense: true,
                   contentPadding: EdgeInsets.zero,
-                  title: Text('${schema.name}（${schema.id}）'),
+                  title: Text(schema.name),
                   subtitle: Text(
                     schema.fields.isEmpty
-                        ? '无扩展字段'
+                        ? '没有额外字段'
                         : schema.fields.map((f) => f.label).join('、'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        tooltip: '编辑 JSON',
-                        icon: const Icon(Icons.edit_outlined),
-                        onPressed: () =>
-                            _showSchemaJsonDialog(context, ref, schema),
-                      ),
-                      IconButton(
-                        tooltip: '删除',
-                        icon: const Icon(Icons.delete_outline),
-                        onPressed: () => _deleteSchema(context, ref, schema),
-                      ),
-                    ],
+                  onTap: () => _edit(context, ref, schema),
+                  trailing: IconButton(
+                    tooltip: '删除模板',
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: () => _delete(context, ref, schema),
                   ),
                 ),
             ],
           ),
         ),
+        const SizedBox(height: AppTheme.controlGap),
         Wrap(
-          spacing: 8,
+          spacing: AppTheme.controlGap,
+          runSpacing: AppTheme.controlGap,
           children: [
-            FilledButton.tonalIcon(
-              onPressed: () => _showSchemaJsonDialog(context, ref, null),
-              icon: const Icon(Icons.add),
-              label: const Text('新增 Schema'),
-            ),
             OutlinedButton.icon(
-              onPressed: () => _restoreBuiltin(context, ref),
-              icon: const Icon(Icons.restore),
-              label: const Text('恢复内置 4 套'),
+              onPressed: () => _edit(context, ref, null),
+              icon: const Icon(Icons.add),
+              label: const Text('新建模板'),
+            ),
+            TextButton(
+              onPressed: () => _run(context, ref, (registry) async {
+                final written = await registry.restoreBuiltin();
+                return written.isEmpty
+                    ? '内置模板都在，没有需要恢复的'
+                    : '已恢复 ${written.length} 个内置模板';
+              }),
+              child: const Text('恢复内置模板'),
             ),
           ],
         ),
@@ -76,155 +74,56 @@ class SchemaSection extends ConsumerWidget {
     );
   }
 
-  Future<void> _showSchemaJsonDialog(
+  /// 执行一次模板文件操作，刷新列表并提示结果。
+  Future<void> _run(
+    BuildContext context,
+    WidgetRef ref,
+    Future<String> Function(SchemaRegistry registry) action,
+  ) async {
+    String message;
+    try {
+      final Directory? dir = await ref.read(schemaDirProvider.future);
+      if (dir == null) {
+        message = '数据目录不可用';
+      } else {
+        message = await action(SchemaRegistry(dir));
+        ref.invalidate(schemaRegistryProvider);
+      }
+    } catch (error) {
+      message = '操作失败：$error';
+    }
+    if (context.mounted) showToast(context, message);
+  }
+
+  Future<void> _edit(
     BuildContext context,
     WidgetRef ref,
     KbSchema? existing,
   ) async {
-    final controller = TextEditingController(
-      text:
-          existing?.encode() ??
-          const JsonEncoder.withIndent('  ').convert({
-            'id': 'my_schema',
-            'name': '我的模板',
-            'matchKeywords': ['关键词'],
-            'baseSchema': 'general',
-            'fields': [
-              {
-                'key': 'field1',
-                'label': '字段1',
-                'type': 'text',
-                'required': false,
-              },
-            ],
-          }),
+    final schema = await Navigator.of(context).push<KbSchema>(
+      MaterialPageRoute(builder: (_) => SchemaEditPage(schema: existing)),
     );
-    final errorNotifier = ValueNotifier<String?>(null);
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        scrollable: true,
-        title: Text(
-          existing == null ? '新增 Schema' : '编辑 Schema：${existing.id}',
-        ),
-        content: SizedBox(
-          width: 560,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ValueListenableBuilder<String?>(
-                valueListenable: errorNotifier,
-                builder: (_, error, _) => error == null
-                    ? const SizedBox.shrink()
-                    : Text(
-                        error,
-                        style: TextStyle(
-                          color: Theme.of(dialogContext).colorScheme.error,
-                        ),
-                      ),
-              ),
-              const SizedBox(height: 4),
-              TextField(
-                controller: controller,
-                maxLines: 14,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-                decoration: const InputDecoration(
-                  border: OutlineInputBorder(),
-                  hintText: 'Schema JSON',
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () {
-              try {
-                final decoded = jsonDecode(controller.text);
-                if (decoded is! Map<String, dynamic>) {
-                  errorNotifier.value = '顶层必须是 JSON 对象';
-                  return;
-                }
-                final schema = KbSchema.fromJson(decoded);
-                if (schema.id.trim().isEmpty) {
-                  errorNotifier.value = 'id 不能为空';
-                  return;
-                }
-                Navigator.of(dialogContext).pop(true);
-              } on FormatException catch (e) {
-                errorNotifier.value = 'JSON 不合法：${e.message}';
-              } catch (e) {
-                errorNotifier.value = '$e';
-              }
-            },
-            child: const Text('保存'),
-          ),
-        ],
-      ),
-    );
-    errorNotifier.dispose();
-    if (confirmed != true) return;
-    try {
-      final schema = KbSchema.fromJson(
-        jsonDecode(controller.text) as Map<String, dynamic>,
-      );
-      final dir = await ref.read(schemaDirProvider.future);
-      if (dir == null) {
-        if (context.mounted) showSettingsToast(context, '数据目录不可用，无法保存');
-        return;
-      }
-      await SchemaRegistry(dir).save(schema);
-      ref.invalidate(schemaRegistryProvider);
-      if (context.mounted) showSettingsToast(context, 'Schema 已保存并热加载');
-    } catch (e) {
-      if (context.mounted) showSettingsToast(context, '保存失败：$e');
-    }
+    if (schema == null || !context.mounted) return;
+    await _run(context, ref, (registry) async {
+      await registry.save(schema);
+      return '模板已保存';
+    });
   }
 
-  Future<void> _deleteSchema(
+  Future<void> _delete(
     BuildContext context,
     WidgetRef ref,
     KbSchema schema,
   ) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('删除 Schema「${schema.name}」？'),
-        content: const Text('仅删除模板文件，不影响已入库条目。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+    final confirmed = await confirmDanger(
+      context,
+      title: '删除模板「${schema.name}」？',
+      message: '只删除模板，已经入库的资料不受影响。',
     );
-    if (confirmed != true) return;
-    final dir = await ref.read(schemaDirProvider.future);
-    if (dir == null) return;
-    await SchemaRegistry(dir).delete(schema.id);
-    ref.invalidate(schemaRegistryProvider);
-    if (context.mounted) showSettingsToast(context, '已删除');
-  }
-
-  Future<void> _restoreBuiltin(BuildContext context, WidgetRef ref) async {
-    final dir = await ref.read(schemaDirProvider.future);
-    if (dir == null) {
-      if (context.mounted) showSettingsToast(context, '数据目录不可用');
-      return;
-    }
-    final written = await SchemaRegistry(dir).restoreBuiltin();
-    ref.invalidate(schemaRegistryProvider);
-    if (context.mounted) {
-      showSettingsToast(context, '已补写 ${written.length} 个内置 Schema（不覆盖已有）');
-    }
+    if (!confirmed || !context.mounted) return;
+    await _run(context, ref, (registry) async {
+      await registry.delete(schema.id);
+      return '已删除模板';
+    });
   }
 }

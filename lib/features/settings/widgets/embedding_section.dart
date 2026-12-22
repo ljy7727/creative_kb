@@ -1,9 +1,8 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/db/database.dart';
+import '../../../core/llm/json_extract.dart';
 import '../../kb/providers/kb_providers.dart' show embeddingConfigProvider;
 import '../../kb/services/kb_embedding_config.dart';
 import '../providers/settings_providers.dart';
@@ -14,16 +13,6 @@ import 'settings_section.dart';
 ///「向量化」标签的模型（kb.embedding_model 设置，见 kb_embedding_config.dart）。
 class EmbeddingSection extends ConsumerWidget {
   const EmbeddingSection({super.key});
-
-  static bool _hasEmbeddingTag(String tagsJson) {
-    try {
-      final decoded = jsonDecode(tagsJson);
-      if (decoded is List && decoded.contains('embedding')) return true;
-    } on FormatException {
-      // tags 损坏按无标签处理（与 _ModelTile 同容错）。
-    }
-    return false;
-  }
 
   Future<void> _select(
     WidgetRef ref,
@@ -59,7 +48,8 @@ class EmbeddingSection extends ConsumerWidget {
           ref.watch(modelsByProviderProvider(provider.id)).value ??
           const <ModelRow>[];
       for (final model in models) {
-        if (model.isActive && _hasEmbeddingTag(model.tags)) {
+        if (model.isActive &&
+            decodeStringList(model.tags).contains('embedding')) {
           candidates.add((provider, model));
         }
       }
@@ -77,13 +67,13 @@ class EmbeddingSection extends ConsumerWidget {
       }
     }
     return SettingsSection(
-      title: '向量化模型',
-      subtitle: '用于资料库语义检索；不选择时自动降级为关键词检索',
+      title: '语义检索模型',
+      subtitle: '让资料库能按意思搜索，而不只是匹配字面。不选也能用关键词搜索。',
       children: [
         if (candidates.isEmpty)
           const Text(
-            '暂无可用的向量化模型：先在「厂商与模型」中添加 API Key 并拉取模型，'
-            '标签为「向量化」的模型会出现在这里（通义/智谱等厂商提供）。',
+            '还没有可用的模型。先在「模型厂商」里填好通义或智谱等厂商的 API Key 并获取模型列表，'
+            '支持语义检索的模型会出现在这里。',
           )
         else
           RadioGroup<int>(
@@ -93,15 +83,14 @@ class EmbeddingSection extends ConsumerWidget {
               children: [
                 const RadioListTile<int>(
                   value: -1,
-                  title: Text('不使用向量化'),
-                  subtitle: Text('仅关键词检索'),
+                  title: Text('不使用，只按关键词搜索'),
                   contentPadding: EdgeInsets.zero,
                 ),
                 for (var i = 0; i < candidates.length; i++)
                   RadioListTile<int>(
                     value: i,
                     title: Text(
-                      '${candidates[i].$1.name} / ${candidates[i].$2.modelId}',
+                      '${candidates[i].$2.modelId}（${candidates[i].$1.name}）',
                     ),
                     contentPadding: EdgeInsets.zero,
                   ),

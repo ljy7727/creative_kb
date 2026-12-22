@@ -7,9 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 // ProviderException（watch/read 错误态 provider 时的包装异常）在 misc 导出中。
 import 'package:flutter_riverpod/misc.dart';
 
-import '../../../core/db/app_setting_keys.dart';
 import '../../../core/db/database.dart';
 import '../../../core/db/database_provider.dart';
+import '../../../core/llm/json_extract.dart';
 import '../../../core/llm/vision_ocr.dart';
 import '../../../core/tasks/task_runner_provider.dart';
 import '../models/fragment_models.dart';
@@ -37,7 +37,8 @@ List<Fragment> filterFragments(
 ) {
   final keyword = filter.keyword.trim().toLowerCase();
   return fragments.where((fragment) {
-    if (filter.tag != null && !decodeTags(fragment.tags).contains(filter.tag)) {
+    if (filter.tag != null &&
+        !decodeStringList(fragment.tags).contains(filter.tag)) {
       return false;
     }
     if (keyword.isNotEmpty &&
@@ -53,7 +54,7 @@ List<Fragment> filterFragments(
 List<String> collectTags(List<Fragment> fragments) {
   final tags = <String>{};
   for (final fragment in fragments) {
-    tags.addAll(decodeTags(fragment.tags));
+    tags.addAll(decodeStringList(fragment.tags));
   }
   return tags.toList()..sort();
 }
@@ -104,20 +105,6 @@ final fragmentByIdProvider = StreamProvider.family<Fragment?, int>((ref, id) {
   final db = ref.watch(appDatabaseProvider);
   final query = db.select(db.fragments)..where((t) => t.id.equals(id));
   return query.watchSingleOrNull();
-});
-
-/// 强度预设列表（详情页「重新优化」与录入页选择器共用）。
-final intensityPresetsProvider = StreamProvider<List<IntensityPreset>>((ref) {
-  final db = ref.watch(appDatabaseProvider);
-  return db.intensityPresetsDao.watchAll();
-});
-
-/// 全局默认强度（docs/02 A4：默认 standard）。
-final defaultIntensityProvider = FutureProvider<String>((ref) async {
-  final db = ref.watch(appDatabaseProvider);
-  final value = await db.appSettingsDao.get(AppSettingKeys.defaultIntensity);
-  if (value == null || value.isEmpty) return 'standard';
-  return value;
 });
 
 final fragmentsControllerProvider =

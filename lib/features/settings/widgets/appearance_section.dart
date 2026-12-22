@@ -13,7 +13,7 @@ class AppearanceSection extends ConsumerWidget {
     final mode = ref.watch(themeModeProvider).value ?? ThemeMode.system;
     return SettingsSection(
       title: '外观',
-      subtitle: '主题即时生效；按 Ctrl+K 可在任意页面全局搜索。',
+      subtitle: '界面颜色，选好立即生效。',
       children: [
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,

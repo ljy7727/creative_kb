@@ -50,24 +50,6 @@ final modelsByProviderProvider = StreamProvider.family<List<ModelRow>, int>((
   return db.modelsDao.watchByProvider(providerId);
 });
 
-/// 默认思考强度 code（app_settings，缺省 standard）。
-final defaultIntensityProvider = StreamProvider<String>((ref) {
-  final db = ref.watch(settingsDbProvider);
-  if (db == null) return Stream.value('standard');
-  return db.appSettingsDao
-      .watch(AppSettingKeys.defaultIntensity)
-      .map((value) => (value == null || value.isEmpty) ? 'standard' : value);
-});
-
-/// 思考强度预设流。
-final intensityPresetsSettingsProvider = StreamProvider<List<IntensityPreset>>((
-  ref,
-) {
-  final db = ref.watch(settingsDbProvider);
-  if (db == null) return const Stream.empty();
-  return db.intensityPresetsDao.watchAll();
-});
-
 /// 模型目录服务（拉取模型入库；无数据库时读取抛 StateError）。
 final modelCatalogProvider = Provider<ModelCatalog>((ref) {
   final db = ref.watch(settingsDbProvider);

@@ -67,6 +67,20 @@ class ModelsDao extends DatabaseAccessor<AppDatabase> with _$ModelsDaoMixin {
         ),
       );
 
+  /// 只启用选中的模型，同厂商其余停用。
+  Future<void> activateOnly(int providerId, int id) =>
+      (update(models)..where((t) => t.providerId.equals(providerId))).write(
+        ModelsCompanion.custom(isActive: models.id.equals(id)),
+      );
+
+  /// 删除厂商已下线的模型（不在 [modelIds] 中的）。
+  Future<int> removeMissing(int providerId, List<String> modelIds) =>
+      (delete(models)..where(
+            (t) =>
+                t.providerId.equals(providerId) & t.modelId.isNotIn(modelIds),
+          ))
+          .go();
+
   Future<int> removeByProvider(int providerId) =>
       (delete(models)..where((t) => t.providerId.equals(providerId))).go();
 }

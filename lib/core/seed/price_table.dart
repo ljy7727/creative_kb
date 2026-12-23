@@ -3,6 +3,10 @@
 /// 记录 (前缀, 每百万输入单价, 每百万输出单价)，匹配按“最长前缀优先”。
 abstract final class PriceTable {
   static const _entries = <(String, double, double)>[
+    // DeepSeek 分时计价，按高峰价估算（2026-12），空闲时段实际只收一半。
+    ('deepseek-flash', 2.0, 8.0),
+    ('deepseek-v4-flash', 2.0, 8.0),
+    ('deepseek-v4-pro', 9.0, 27.0),
     ('deepseek-reasoner', 4.0, 16.0),
     ('deepseek-chat', 2.0, 8.0),
     ('qwen-turbo', 0.3, 0.6),

@@ -165,6 +165,22 @@ void main() {
     expect(Directory('${schemasDir.path}.bak').existsSync(), isTrue);
   });
 
+  test('自定义背景图随备份导出与还原', () async {
+    final dir = Directory(join(root.path, 'backgrounds'))..createSync();
+    final photo = File(join(dir.path, '1700000000_d40.jpg'))
+      ..writeAsBytesSync([1, 2, 3]);
+    final withPhotos = BackupService(
+      dbFile: service.dbFile,
+      schemasDir: schemasDir,
+      exportsDir: exportsDir,
+      backgroundsDir: dir,
+    );
+    final zip = await withPhotos.exportTo(exportsDir);
+    photo.deleteSync();
+    await withPhotos.importFrom(await zip.readAsBytes());
+    expect(photo.readAsBytesSync(), [1, 2, 3]);
+  });
+
   test('旧版导出包（无 memos 条目、无 schemas）仍可导入，保留现有 schemas', () async {
     final bytes = zipOf({
       'app.db': await dbBytes(),

@@ -391,7 +391,7 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
       // 统一经全局 TaskRunner 处理（bridge 注册的 kb_embed 处理器），
       // 避免与 runner 的遗留任务恢复重复处理同一行。
       var vectorQueued = false;
-      var vectorNote = '没有配置语义检索模型，这些资料先按关键词检索';
+      var vectorNote = '可以按关键词搜到这些资料';
       try {
         final config = await ref.read(embeddingConfigProvider.future);
         if (!mounted) return;
@@ -636,7 +636,9 @@ class _KbIngestWizardPageState extends ConsumerState<KbIngestWizardPage> {
               ),
             const SizedBox(height: 8),
             Tooltip(
-              message: aiAvailable ? '使用已配置的模型整理、拆分并建议分类' : '请先在设置中配置 API Key',
+              message: aiAvailable
+                  ? '使用已配置的模型整理、拆分并建议分类'
+                  : '先到「设置 → DeepSeek」填写 API Key',
               child: FilledButton.icon(
                 onPressed: aiAvailable && !_manualRunning ? _runAi : null,
                 icon: const Icon(Icons.auto_fix_high_outlined),

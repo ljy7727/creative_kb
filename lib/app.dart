@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -11,17 +12,13 @@ import 'features/kb/providers/kb_providers.dart';
 import 'features/prompts/pages/prompt_detail_page.dart';
 import 'features/prompts/pages/prompt_generate_page.dart';
 import 'features/prompts/pages/prompt_optimize_page.dart';
-import 'features/settings/providers/settings_providers.dart';
+import 'features/settings/providers/appearance_provider.dart';
 import 'features/shell/app_shell.dart';
+import 'shared/appearance/app_backdrop.dart';
 import 'shared/breakpoints.dart';
 import 'shared/theme.dart';
 
-final _light = AppTheme.light();
-final _dark = AppTheme.dark();
-final _denseLight = AppTheme.light(dense: true);
-final _denseDark = AppTheme.dark(dense: true);
-
-/// 应用根：Material 3 主题（深青色系 seed）+ 中文本地化 + 响应式导航壳。
+/// 应用根：主题与背景（见 features/settings/providers/appearance_provider.dart）+ 中文本地化 + 响应式导航壳。
 class CreativeKbApp extends ConsumerWidget {
   const CreativeKbApp({super.key});
 
@@ -32,13 +29,19 @@ class CreativeKbApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     // 启动即注册向量化处理器，上次未跑完的任务可自动继续。
     ref.watch(kbQueueBridgeProvider);
-    final themeMode = ref.watch(themeModeProvider).value ?? ThemeMode.system;
+    final look = ref.watch(appearanceProvider);
     return MaterialApp(
-      title: '创作知识库',
+      title: '藏墨阁',
       debugShowCheckedModeBanner: false,
-      theme: _light,
-      darkTheme: _dark,
-      themeMode: themeMode,
+      theme: AppTheme.of(
+        look.paletteFor(Brightness.light),
+        backdrop: look.hasBackdrop,
+      ),
+      darkTheme: AppTheme.of(
+        look.paletteFor(Brightness.dark),
+        backdrop: look.hasBackdrop,
+      ),
+      themeMode: ThemeMode.system,
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,
@@ -47,16 +50,28 @@ class CreativeKbApp extends ConsumerWidget {
       supportedLocales: const [Locale('zh')],
       locale: const Locale('zh'),
       onGenerateRoute: onGenerateRoute,
-      // 桌面宽度用鼠标操作，控件收紧；窄屏保持触屏尺寸。
       builder: (context, child) {
-        if (MediaQuery.sizeOf(context).width < AppBreakpoints.labeledMin) {
-          return child!;
-        }
-        return Theme(
-          data: Theme.of(context).brightness == Brightness.dark
-              ? _denseDark
-              : _denseLight,
-          child: child!,
+        final palette = look.paletteFor(
+          MediaQuery.platformBrightnessOf(context),
+        );
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: AppTheme.overlayStyle(palette.dark),
+          child: AppBackdrop(
+            palette: palette,
+            photo: look.activePhoto,
+            moving: look.moving,
+            // 桌面宽度用鼠标操作，控件收紧；窄屏保持触屏尺寸。
+            child: MediaQuery.sizeOf(context).width < AppBreakpoints.labeledMin
+                ? child!
+                : Theme(
+                    data: AppTheme.of(
+                      palette,
+                      dense: true,
+                      backdrop: look.hasBackdrop,
+                    ),
+                    child: child!,
+                  ),
+          ),
         );
       },
       home: const AppShell(),

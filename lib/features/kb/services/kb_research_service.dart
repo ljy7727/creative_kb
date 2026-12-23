@@ -3,6 +3,7 @@
 // 搜索/抓取消耗 DeepSeek API（不计 token）；检索词与结构化调用计入 usage_log。
 import '../../../core/db/database.dart';
 import '../../../core/llm/deepseek_tools.dart';
+import '../../../core/llm/intensity.dart';
 import '../../../core/llm/json_extract.dart';
 import '../../../core/llm/llm_client.dart';
 import '../../../core/llm/providers.dart';
@@ -101,7 +102,7 @@ class KbResearchService {
     final picked = await _pickDeepSeek();
     if (picked == null) {
       return const KbResearchOutcome(
-        error: 'AI 搜集需要 DeepSeek 厂商：请到设置添加 DeepSeek API Key 并拉取模型',
+        error: 'AI 搜集需要 DeepSeek：先到「设置 → DeepSeek」填写 API Key',
       );
     }
     final apiKey = await _secureKeys.read(picked.$1.keyRef!);
@@ -135,6 +136,8 @@ class KbResearchService {
         ],
         temperature: 0.4,
         maxTokens: await _ledger.capMaxTokens(1024),
+        // 只列几个检索词，不需要思考；思考会占满这点输出额度。
+        extra: const {ReasoningEffort.key: ReasoningEffort.none},
       );
       inputTokens += completion.usage.inputTokens;
       outputTokens += completion.usage.outputTokens;

@@ -53,6 +53,7 @@ class RecordTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final surfaces = AppSurfaces.of(context);
     final flat = RecordListStyle.isFlat(context);
     final secondary = selected
         ? scheme.onPrimaryContainer
@@ -64,11 +65,10 @@ class RecordTile extends StatelessWidget {
           ? scheme.primaryContainer
           : flat
           ? Colors.transparent
-          : scheme.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: flat ? AppTheme.controlCorners : AppTheme.cardCorners,
-        side: flat ? BorderSide.none : BorderSide(color: scheme.outlineVariant),
-      ),
+          : surfaces.card,
+      shape: flat
+          ? const RoundedRectangleBorder(borderRadius: AppTheme.controlCorners)
+          : surfaces.cardShape,
       clipBehavior: Clip.antiAlias,
       child: Semantics(
         selected: selected,

@@ -34,6 +34,23 @@ class IntensityPresetsDao extends DatabaseAccessor<AppDatabase>
     );
   }
 
+  /// 升级旧版内置预设：仅当参数仍是 [oldParamsJson]（用户没改过）时替换。
+  Future<void> upgradeBuiltin({
+    required String code,
+    required String oldParamsJson,
+    required String name,
+    required String paramsJson,
+  }) =>
+      (update(
+            intensityPresets,
+          )..where((t) => t.code.equals(code) & t.params.equals(oldParamsJson)))
+          .write(
+            IntensityPresetsCompanion(
+              name: Value(name),
+              params: Value(paramsJson),
+            ),
+          );
+
   /// 保存自定义预设参数（custom 档，docs/02 A4）。
   Future<void> updateParams(String code, String paramsJson) =>
       (update(intensityPresets)..where((t) => t.code.equals(code))).write(

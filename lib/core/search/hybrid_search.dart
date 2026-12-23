@@ -134,9 +134,7 @@ class HybridSearchService {
     final cosine = <int, double>{};
     var semanticUsed = false;
     String? notice;
-    if (semantic == null) {
-      notice = '未配置嵌入模型，当前为纯关键词检索；可在设置中配置嵌入模型后开启语义检索';
-    } else {
+    if (semantic != null) {
       try {
         final queryVector = await semantic.embed(trimmed);
         if (queryVector.isNotEmpty) {

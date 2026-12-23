@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:creative_kb/core/llm/intensity.dart';
 import 'package:creative_kb/core/seed/app_seeder.dart';
 import 'package:creative_kb/core/seed/builtin_schemas.dart';
 import 'package:creative_kb/core/seed/intensity_seed.dart';
@@ -55,33 +56,28 @@ void main() {
     });
   });
 
-  group('intensity 4 预设种子（docs/02 A4）', () {
-    test('code 集合为 fast/standard/deep/custom 且 params 为合法 JSON', () {
+  group('思考强度预设种子（docs/02 A4）', () {
+    test('code 集合为 fast/standard/deep/max/custom 且 params 为合法 JSON', () {
       final presets = IntensitySeed.all();
       expect(presets.map((p) => p.code).toSet(), {
         'fast',
         'standard',
         'deep',
+        'max',
         'custom',
       });
       expect(
         presets.map((p) => p.name),
-        containsAll(['极速', '标准', '深度', '自定义']),
+        containsAll(['不思考', '低', '高', '最高', '自定义']),
       );
       for (final preset in presets) {
         final params = jsonDecode(preset.paramsJson) as Map<String, dynamic>;
-        if (preset.code != 'custom') {
-          expect(
-            params.containsKey('temperature'),
-            isTrue,
-            reason: '${preset.code} 缺 temperature',
-          );
-          expect(
-            params.containsKey('maxTokens'),
-            isTrue,
-            reason: '${preset.code} 缺 maxTokens',
-          );
-        }
+        expect(params['maxTokens'], isA<int>(), reason: preset.code);
+        expect(
+          ReasoningEffort.labels,
+          contains((params['extra'] as Map)[ReasoningEffort.key]),
+          reason: preset.code,
+        );
       }
     });
   });

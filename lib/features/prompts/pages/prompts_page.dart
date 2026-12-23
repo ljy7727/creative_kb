@@ -78,7 +78,7 @@ class _PromptsPageState extends ConsumerState<PromptsPage> {
               leading: const Icon(Icons.auto_awesome),
               title: const Text('用 AI 从灵感生成'),
               subtitle: Text(
-                aiReady ? '选几条灵感，一次生成 3 个风格版本' : '需要先在设置中配置 API Key',
+                aiReady ? '选几条灵感，一次生成 3 个风格版本' : '先到「设置 → DeepSeek」填写 API Key',
               ),
               enabled: aiReady,
               onTap: () {
@@ -165,7 +165,7 @@ class _PromptsPageState extends ConsumerState<PromptsPage> {
                 actions: [
                   if (split)
                     Tooltip(
-                      message: aiReady ? '' : '先到「设置 → 模型厂商」填写 API Key',
+                      message: aiReady ? '' : '先到「设置 → DeepSeek」填写 API Key',
                       child: OutlinedButton.icon(
                         onPressed: aiReady ? _openGenerate : null,
                         icon: const Icon(Icons.auto_awesome),

@@ -222,8 +222,8 @@ void main() {
     expect(gateway.lastUser, contains('按时间顺序'));
     expect(gateway.lastUser, contains('要点汇总'));
     expect(gateway.lastUser, contains('## 来源'));
-    // 结构化调用 maxTokens 抬底到 8192（防 JSON 截断）。
-    expect(gateway.lastMaxTokens, 8192);
+    // 结构化沿用默认档的输出上限（不低于 8192，防 JSON 截断）。
+    expect(gateway.lastMaxTokens, 16384);
 
     // 检索词调用计入 kb_research 账目。
     final rows = await db.usageLogDao.recent(limit: 20);

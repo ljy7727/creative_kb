@@ -13,6 +13,7 @@ import 'core/seed/app_data_dir.dart';
 import 'core/seed/app_seeder.dart';
 import 'core/storage/secure_keys.dart';
 import 'features/books/services/default_book_seeder.dart';
+import 'features/settings/providers/appearance_provider.dart';
 import 'features/settings/services/backup_service.dart';
 import 'shared/theme.dart';
 
@@ -26,7 +27,7 @@ Future<void> main() async {
       size: Size(1200, 800),
       minimumSize: Size(900, 600),
       center: true,
-      title: '创作知识库',
+      title: '藏墨阁',
     );
     await windowManager.waitUntilReadyToShow(options, () async {
       await windowManager.show();
@@ -78,9 +79,19 @@ Future<void> main() async {
       // 安全存储暂不可用：标记仍在，下次启动重试。
     }
   }
+  // 先读好外观再画第一帧，避免启动时闪一下默认主题。
+  Appearance? appearance;
+  try {
+    appearance = await Appearance.load(db, dbFile?.parent);
+  } catch (_) {
+    // 读不到就用默认主题。
+  }
   runApp(
     ProviderScope(
-      overrides: [appDatabaseProvider.overrideWithValue(db)],
+      overrides: [
+        appDatabaseProvider.overrideWithValue(db),
+        initialAppearanceProvider.overrideWithValue(appearance),
+      ],
       child: const CreativeKbApp(),
     ),
   );
@@ -125,7 +136,7 @@ class StartupFailureApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: '创作知识库',
+    title: '藏墨阁',
     debugShowCheckedModeBanner: false,
     theme: AppTheme.light(),
     darkTheme: AppTheme.dark(),
@@ -144,9 +155,7 @@ class StartupFailureApp extends StatelessWidget {
                     '打不开数据文件',
                     style: Theme.of(context).textTheme.headlineSmall,
                   ),
-                  const Text(
-                    '数据文件还在原处，没有删除。请先确认没有同时打开另一个创作知识库，磁盘也还有空间，然后重新启动。',
-                  ),
+                  const Text('数据文件还在原处，没有删除。请先确认没有同时打开另一个藏墨阁，磁盘也还有空间，然后重新启动。'),
                   if (dataFile != null) SelectableText('数据文件：$dataFile'),
                   SelectableText(
                     '错误信息：$error',

@@ -18,6 +18,8 @@ abstract final class ModelTags {
 /// 判据）。数值为厂商公开文档的参考值，标签可手动修正（docs/00 D4）。
 abstract final class ModelContextTable {
   static const _entries = <(String, int)>[
+    ('deepseek-flash', 1048576),
+    ('deepseek-v4', 1048576),
     ('deepseek-reasoner', 65536),
     ('deepseek-chat', 65536),
     ('qwen-turbo', 1000000),
@@ -68,6 +70,18 @@ abstract final class ModelTagger {
   );
 
   static List<String> tag(String modelId) {
+    // 官方模型同时支持普通与思考模式，名称里看不出来，单独列明。
+    final flash =
+        modelId.startsWith('deepseek-flash') ||
+        modelId.startsWith('deepseek-v4-flash');
+    if (flash || modelId.startsWith('deepseek-v4-pro')) {
+      return [
+        ModelTags.general,
+        ModelTags.reasoning,
+        if (flash) ModelTags.vision,
+        ModelTags.longContext,
+      ];
+    }
     if (_embedding.hasMatch(modelId)) return const [ModelTags.embedding];
     final isVision = _vision.hasMatch(modelId);
     return [
@@ -162,6 +176,12 @@ class ModelCatalog {
         await _db.modelsDao.updateTags(row.id, jsonEncode(tags));
       }
       result.add(ModelInfo(id: info.id, tags: tags));
+    }
+    // 已下线的模型留着会被继续选用；返回空列表多半是接口异常，不清理。
+    if (fetched.isNotEmpty) {
+      await _db.modelsDao.removeMissing(providerId, [
+        for (final info in fetched) info.id,
+      ]);
     }
     return result;
   }

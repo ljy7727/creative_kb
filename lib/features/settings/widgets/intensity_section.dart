@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/db/app_setting_keys.dart';
 import '../../../core/db/database.dart';
+import '../../../core/llm/intensity.dart';
 import '../../../shared/dialogs.dart';
 import '../../../shared/intensity_picker.dart';
 import '../../../shared/theme.dart';
@@ -21,6 +22,13 @@ Map<String, Object?> _decodeParams(String raw) {
   return const {};
 }
 
+/// 参数里的思考强度；没写或不认识时按 DeepSeek 的默认值 high。
+String _effortOf(Map<String, Object?> params) {
+  final extra = params['extra'];
+  final value = extra is Map ? extra[ReasoningEffort.key] : null;
+  return ReasoningEffort.labels.containsKey(value) ? value as String : 'high';
+}
+
 class IntensitySection extends ConsumerWidget {
   const IntensitySection({super.key});
 
@@ -31,7 +39,7 @@ class IntensitySection extends ConsumerWidget {
     final current = ref.watch(defaultIntensityProvider).value ?? 'standard';
     return SettingsSection(
       title: '思考强度',
-      subtitle: '所有 AI 功能默认用这一档，使用时也可以临时换。强度越高越细致，也越慢、越费额度。',
+      subtitle: 'DeepSeek 回答前先想多久。所有 AI 功能默认用这一档，使用时也可以临时换。想得越久越细致，也越慢、越费额度。',
       children: [
         RadioGroup<String>(
           groupValue: current,
@@ -49,7 +57,7 @@ class IntensitySection extends ConsumerWidget {
                   contentPadding: EdgeInsets.zero,
                   value: preset.code,
                   title: Text(preset.name),
-                  subtitle: Text(_summary(preset.params)),
+                  subtitle: Text(_summary(preset)),
                   secondary: preset.code == 'custom'
                       ? TextButton(
                           onPressed: () => _editCustom(context, ref, preset),
@@ -64,14 +72,22 @@ class IntensitySection extends ConsumerWidget {
     );
   }
 
-  static String _summary(String raw) {
-    final params = _decodeParams(raw);
+  static String _summary(IntensityPreset preset) {
+    final params = _decodeParams(preset.params);
+    final hint = switch (preset.code) {
+      IntensityCodes.fast => '直接回答，最快最省',
+      IntensityCodes.standard => '简单想一想，日常够用',
+      IntensityCodes.deep => '认真推敲，适合复杂资料',
+      IntensityCodes.max => '想得最久，最慢也最费额度',
+      _ => '思考强度 ${ReasoningEffort.labels[_effortOf(params)]}',
+    };
     final parts = [
+      hint,
       if (params['maxTokens'] != null) '最多输出 ${params['maxTokens']} token',
       if (params['temperature'] != null) '随机性 ${params['temperature']}',
       if (params['topP'] != null) '用词范围 ${params['topP']}',
     ];
-    return parts.isEmpty ? '使用模型默认参数' : parts.join(' · ');
+    return parts.join(' · ');
   }
 
   Future<void> _editCustom(
@@ -103,6 +119,7 @@ class _CustomParamsDialog extends StatefulWidget {
 
 class _CustomParamsDialogState extends State<_CustomParamsDialog> {
   final _form = GlobalKey<FormState>();
+  late String _effort = _effortOf(widget.params);
   late final _controllers = {
     for (final key in const ['maxTokens', 'temperature', 'topP'])
       key: TextEditingController(text: '${widget.params[key] ?? ''}'),
@@ -128,6 +145,11 @@ class _CustomParamsDialogState extends State<_CustomParamsDialog> {
         params[key] = key == 'maxTokens' ? int.parse(text) : double.parse(text);
       }
     }
+    final extra = widget.params['extra'];
+    params['extra'] = {
+      if (extra is Map) ...extra,
+      ReasoningEffort.key: _effort,
+    };
     Navigator.of(context).pop(params);
   }
 
@@ -162,11 +184,28 @@ class _CustomParamsDialogState extends State<_CustomParamsDialog> {
             mainAxisSize: MainAxisSize.min,
             spacing: AppTheme.panelGap,
             children: [
-              field('maxTokens', '最多输出', '大于 0 的整数，单位 token', (v) => v > 0),
+              DropdownButtonFormField<String>(
+                style: Theme.of(context).textTheme.bodyMedium,
+                isExpanded: true,
+                initialValue: _effort,
+                decoration: const InputDecoration(labelText: '思考强度'),
+                items: [
+                  for (final MapEntry(:key, :value)
+                      in ReasoningEffort.labels.entries)
+                    DropdownMenuItem(value: key, child: Text(value)),
+                ],
+                onChanged: (value) => _effort = value ?? _effort,
+              ),
+              field(
+                'maxTokens',
+                '最多输出',
+                '1 到 393216，思考内容也算在内',
+                (v) => v > 0 && v <= 393216,
+              ),
               field(
                 'temperature',
                 '随机性',
-                '0 到 2，越大越发散；可不填',
+                '0 到 2，越大越发散；只在「不思考」时有效',
                 (v) => v >= 0 && v <= 2,
               ),
               field('topP', '用词范围', '0 到 1，越小越保守；可不填', (v) => v > 0 && v <= 1),

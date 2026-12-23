@@ -98,18 +98,15 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('global-search-module-7')));
     await tester.pumpAndSettle();
-    // 左侧导航与分组标题各一处。
-    expect(find.text('外观'), findsWidgets);
+    expect(find.text('使用背景图片'), findsOneWidget);
   });
 
-  testWidgets('手机「更多」中可打开全屏搜索', (tester) async {
+  testWidgets('手机底部导航滑到末尾可打开全屏搜索', (tester) async {
     await pumpApp(tester, const Size(390, 844));
     final nav = find.byKey(const ValueKey('bottom-nav'));
-    await tester.tap(
-      find.descendant(of: nav, matching: find.byType(InkWell)).last,
-    );
+    await tester.drag(nav, const Offset(-600, 0));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('more-global-search')));
+    await tester.tap(find.byKey(const ValueKey('nav-search')));
     await tester.pumpAndSettle();
     expect(find.byType(GlobalSearchPanel), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -119,11 +116,16 @@ void main() {
     await pumpApp(tester, const Size(1440, 960));
     tester.widget<ShellSidebar>(find.byType(ShellSidebar)).onSelected(7);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('深色'));
+    await tester.ensureVisible(find.text('经典配色'));
+    await tester.tap(find.text('经典配色'));
+    await tester.pumpAndSettle();
+    final tile = find.byKey(const ValueKey('theme-classic-dark'));
+    await tester.ensureVisible(tile);
+    await tester.tap(tile);
     await tester.pumpAndSettle();
     final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
-    expect(app.themeMode, ThemeMode.dark);
-    expect(await db.appSettingsDao.get(AppSettingKeys.themeMode), 'dark');
+    expect(app.theme!.brightness, Brightness.dark);
+    expect(await db.appSettingsDao.get(AppSettingKeys.theme), 'classic-dark');
     expect(tester.takeException(), isNull);
   });
 

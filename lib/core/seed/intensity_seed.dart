@@ -1,22 +1,66 @@
 import 'dart:convert';
 
+import '../llm/intensity.dart';
+
 /// 内置思考强度预设种子（docs/02 A4）。params 的 JSON 序列化后直接入
-/// intensity_presets.params，key 命名与 LlmClient 参数对齐。
+/// intensity_presets.params。思考内容也占输出额度，强度越高上限越大。
 abstract final class IntensitySeed {
-  static const fast = {'temperature': 0.3, 'maxTokens': 2048};
-  static const standard = {'temperature': 0.7, 'maxTokens': 4096};
-  static const deep = {
-    'temperature': 0.5,
-    'maxTokens': 8192,
-    // 深度档附加：请求分步思考 + 厂商自适应推理参数（DeepSeek reasoner 由推荐逻辑处理）。
-    'extra': {'stepByStep': true, 'vendorReasoning': 'auto'},
+  static const _presets = <(String, String, Map<String, Object>)>[
+    (
+      IntensityCodes.fast,
+      '不思考',
+      {
+        'temperature': 0.7,
+        'maxTokens': 8192,
+        'extra': {ReasoningEffort.key: ReasoningEffort.none},
+      },
+    ),
+    (
+      IntensityCodes.standard,
+      '低',
+      {
+        'maxTokens': 16384,
+        'extra': {ReasoningEffort.key: 'low'},
+      },
+    ),
+    (
+      IntensityCodes.deep,
+      '高',
+      {
+        'maxTokens': 32768,
+        'extra': {ReasoningEffort.key: 'high'},
+      },
+    ),
+    (
+      IntensityCodes.max,
+      '最高',
+      {
+        'maxTokens': 65536,
+        'extra': {ReasoningEffort.key: 'max'},
+      },
+    ),
+    (
+      IntensityCodes.custom,
+      '自定义',
+      {
+        'maxTokens': 32768,
+        'extra': {ReasoningEffort.key: 'high'},
+      },
+    ),
+  ];
+
+  /// 旧版本种子的原始参数：仍是这些值说明用户没改过，可以安全升级。
+  static const legacyParams = <String, String>{
+    IntensityCodes.fast: '{"temperature":0.3,"maxTokens":2048}',
+    IntensityCodes.standard: '{"temperature":0.7,"maxTokens":4096}',
+    IntensityCodes.deep:
+        '{"temperature":0.5,"maxTokens":8192,'
+        '"extra":{"stepByStep":true,"vendorReasoning":"auto"}}',
+    IntensityCodes.custom: '{"temperature":0.7,"maxTokens":4096}',
   };
-  static const custom = {'temperature': 0.7, 'maxTokens': 4096};
 
   static List<({String code, String name, String paramsJson})> all() => [
-    (code: 'fast', name: '极速', paramsJson: jsonEncode(fast)),
-    (code: 'standard', name: '标准', paramsJson: jsonEncode(standard)),
-    (code: 'deep', name: '深度', paramsJson: jsonEncode(deep)),
-    (code: 'custom', name: '自定义', paramsJson: jsonEncode(custom)),
+    for (final (code, name, params) in _presets)
+      (code: code, name: name, paramsJson: jsonEncode(params)),
   ];
 }

@@ -239,7 +239,7 @@ class _KbEntryDetailViewState extends ConsumerState<KbEntryDetailView> {
       final config = await ref.read(embeddingConfigProvider.future);
       if (!mounted) return;
       if (config == null) {
-        _toast('请先到「设置 → 语义检索模型」选择一个模型');
+        _toast('没有可用的语义检索模型');
         return;
       }
       // 统一经全局 TaskRunner 处理（与入库向导一致，避免重复消费任务行）。
@@ -480,6 +480,7 @@ class _ViewBodyState extends ConsumerState<_ViewBody> {
 
   @override
   Widget build(BuildContext context) {
+    final semanticConfig = ref.watch(embeddingConfigProvider);
     final entry = widget.entry;
     final schemas =
         ref.watch(schemaRegistryProvider).value ?? const <KbSchema>[];
@@ -534,82 +535,80 @@ class _ViewBodyState extends ConsumerState<_ViewBody> {
             },
           ),
         ),
-        PageSection(
-          title: '语义检索',
-          child: FutureBuilder<EntryEmbedding?>(
-            key: ValueKey('vec_${entry.id}_$_reloadTick'),
-            future: vectorizedFuture,
-            builder: (context, snapshot) {
-              final configAsync = ref.watch(embeddingConfigProvider);
-              if (configAsync.isLoading) {
-                return const Text('正在读取设置…');
-              }
-              if (configAsync.hasError) {
+        // DeepSeek 没有语义检索模型：只有旧版本配置过的才显示。
+        if (semanticConfig.hasError || semanticConfig.value != null)
+          PageSection(
+            title: '语义检索',
+            child: FutureBuilder<EntryEmbedding?>(
+              key: ValueKey('vec_${entry.id}_$_reloadTick'),
+              future: vectorizedFuture,
+              builder: (context, snapshot) {
+                final configAsync = semanticConfig;
+                if (configAsync.isLoading) {
+                  return const Text('正在读取设置…');
+                }
+                if (configAsync.hasError) {
+                  return Wrap(
+                    spacing: AppTheme.controlGap,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      const Text('设置读取失败'),
+                      TextButton(
+                        onPressed: () =>
+                            ref.invalidate(embeddingConfigProvider),
+                        child: const Text('重试'),
+                      ),
+                    ],
+                  );
+                }
+                final config = configAsync.value;
+                if (config == null) return const SizedBox.shrink();
+                final row = snapshot.data;
+                if (snapshot.connectionState == ConnectionState.done &&
+                    row != null &&
+                    row.model == config.model) {
+                  return Row(
+                    children: [
+                      Icon(
+                        Icons.check_circle,
+                        size: 16,
+                        color: AppTheme.success(context),
+                      ),
+                      const SizedBox(width: AppTheme.smallGap),
+                      const Expanded(child: Text('可以按意思搜到这条资料')),
+                    ],
+                  );
+                }
                 return Wrap(
-                  spacing: AppTheme.controlGap,
+                  spacing: AppTheme.panelGap,
+                  runSpacing: AppTheme.smallGap,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    const Text('设置读取失败'),
-                    TextButton(
-                      onPressed: () => ref.invalidate(embeddingConfigProvider),
-                      child: const Text('重试'),
-                    ),
-                  ],
-                );
-              }
-              final config = configAsync.value;
-              if (config == null) {
-                return Text(
-                  '还没有选择语义检索模型。选好后，这条资料就能按意思搜到。',
-                  style: Theme.of(context).textTheme.bodySmall,
-                );
-              }
-              final row = snapshot.data;
-              if (snapshot.connectionState == ConnectionState.done &&
-                  row != null &&
-                  row.model == config.model) {
-                return Row(
-                  children: [
-                    Icon(
-                      Icons.check_circle,
-                      size: 16,
-                      color: AppTheme.success(context),
-                    ),
-                    const SizedBox(width: AppTheme.smallGap),
-                    const Expanded(child: Text('可以按意思搜到这条资料')),
-                  ],
-                );
-              }
-              return Wrap(
-                spacing: AppTheme.panelGap,
-                runSpacing: AppTheme.smallGap,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  const Text('这条资料还只能按关键词搜到'),
-                  TextButton.icon(
-                    onPressed: _vectorizing
-                        ? null
-                        : () async {
-                            setState(() => _vectorizing = true);
-                            try {
-                              await widget.onVectorize();
-                            } finally {
-                              if (mounted) {
-                                setState(() {
-                                  _vectorizing = false;
-                                  _reloadTick++;
-                                });
+                    const Text('这条资料还只能按关键词搜到'),
+                    TextButton.icon(
+                      onPressed: _vectorizing
+                          ? null
+                          : () async {
+                              setState(() => _vectorizing = true);
+                              try {
+                                await widget.onVectorize();
+                              } finally {
+                                if (mounted) {
+                                  setState(() {
+                                    _vectorizing = false;
+                                    _reloadTick++;
+                                  });
+                                }
                               }
-                            }
-                          },
-                    icon: const Icon(Icons.auto_awesome_outlined, size: 16),
-                    label: Text(_vectorizing ? '正在处理…' : '加入语义检索'),
-                  ),
-                ],
-              );
-            },
+                            },
+                      icon: const Icon(Icons.auto_awesome_outlined, size: 16),
+                      label: Text(_vectorizing ? '正在处理…' : '加入语义检索'),
+                    ),
+                  ],
+                );
+              },
+            ),
           ),
-        ),
       ],
     );
   }

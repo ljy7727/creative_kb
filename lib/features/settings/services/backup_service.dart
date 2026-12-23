@@ -65,6 +65,7 @@ class BackupService {
     required this.schemasDir,
     required this.exportsDir,
     this.memosDir,
+    this.backgroundsDir,
     this.appVersion,
     this.snapshotDb,
     this.markdownExporter,
@@ -85,6 +86,9 @@ class BackupService {
   /// 备忘录图片目录（memos/，库内只存路径，图片不打包就会在恢复后丢失；
   /// null 时跳过（测试或旧环境））。
   final Directory? memosDir;
+
+  /// 自定义背景图目录（backgrounds/），设置里只存文件名。
+  final Directory? backgroundsDir;
 
   /// 打进 manifest 的应用版本（package_info，可空）。
   final String? appVersion;
@@ -107,6 +111,7 @@ class BackupService {
   static const _manifestEntryName = 'manifest.json';
   static const _schemasPrefix = 'schemas/';
   static const _memosPrefix = 'memos/';
+  static const _backgroundsPrefix = 'backgrounds/';
   static const keyEntryName = 'secret/master_key.json';
 
   /// 包内单个条目的解压上限（防止异常包耗尽内存）。
@@ -114,13 +119,13 @@ class BackupService {
 
   static const _sqliteHeader = 'SQLite format 3\u0000';
 
-  /// 导出全量 zip 到 [destination]：`creative_kb-export-<时间戳>.zip`。
+  /// 导出全量 zip 到 [destination]：`藏墨阁-备份-<时间戳>.zip`。
   /// 提供 [keyPassphrase] 时用其包裹密码本主密钥一并导出，换设备也能解开。
   /// 先写 `.part` 再改名，中途失败不会留下看似完整的备份；同秒重名自动加序号。
   Future<File> exportTo(Directory destination, {String? keyPassphrase}) async {
     await destination.create(recursive: true);
     final stamp = _timestamp();
-    final file = _uniqueFile(destination, 'creative_kb-export-$stamp', '.zip');
+    final file = _uniqueFile(destination, '藏墨阁-备份-$stamp', '.zip');
     final archive = Archive();
 
     final snapshot = File(
@@ -154,12 +159,16 @@ class BackupService {
     }
 
     // 备忘录图片：库内只存路径，必须随包带走，否则恢复后图片全部丢失。
-    final images = memosDir;
-    if (images != null && images.existsSync()) {
+    // 自定义背景图同样只存了文件名。
+    for (final (images, prefix) in [
+      (memosDir, _memosPrefix),
+      (backgroundsDir, _backgroundsPrefix),
+    ]) {
+      if (images == null || !images.existsSync()) continue;
       for (final entity in images.listSync()) {
         if (entity is File) {
           archive.addFile(
-            _entryFromFile(entity, '$_memosPrefix${p.basename(entity.path)}'),
+            _entryFromFile(entity, '$prefix${p.basename(entity.path)}'),
           );
         }
       }
@@ -246,6 +255,7 @@ class BackupService {
     ArchiveFile? keyEntry;
     final schemaEntries = <ArchiveFile>[];
     final memoEntries = <ArchiveFile>[];
+    final backgroundEntries = <ArchiveFile>[];
     for (final file in archive.files) {
       if (!file.isFile) continue;
       if (file.size > maxEntryBytes) {
@@ -268,6 +278,8 @@ class BackupService {
         schemaEntries.add(file);
       } else if (file.name.startsWith(_memosPrefix)) {
         memoEntries.add(file);
+      } else if (file.name.startsWith(_backgroundsPrefix)) {
+        backgroundEntries.add(file);
       }
     }
     if (dbEntry == null) issues.add('缺少 $_dbEntryName（不是本应用的导出包）');
@@ -352,11 +364,14 @@ class BackupService {
         }
       }
 
-      // 还原备忘录图片（memos/<name>；旧版导出包没有这些条目则跳过）。
-      final images = memosDir;
-      if (images != null && memoEntries.isNotEmpty) {
+      // 还原备忘录图片和背景图（旧版导出包没有这些条目则跳过）。
+      for (final (images, entries) in [
+        (memosDir, memoEntries),
+        (backgroundsDir, backgroundEntries),
+      ]) {
+        if (images == null || entries.isEmpty) continue;
         await images.create(recursive: true);
-        for (final entry in memoEntries) {
+        for (final entry in entries) {
           final name = p.basename(entry.name);
           if (name.isEmpty) continue;
           final out = File(p.join(images.path, name));

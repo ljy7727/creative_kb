@@ -11,7 +11,18 @@ import '../core/llm/intensity.dart';
 /// 强度预设列表；数据库未注入（纯 UI 冒烟）时保持加载态。
 final intensityPresetsProvider = StreamProvider<List<IntensityPreset>>((ref) {
   try {
-    return ref.watch(appDatabaseProvider).intensityPresetsDao.watchAll();
+    return ref
+        .watch(appDatabaseProvider)
+        .intensityPresetsDao
+        .watchAll()
+        .map(
+          (presets) => [...presets]
+            ..sort(
+              (a, b) => IntensityCodes.all
+                  .indexOf(a.code)
+                  .compareTo(IntensityCodes.all.indexOf(b.code)),
+            ),
+        );
   } on ProviderException {
     return const Stream.empty();
   }
@@ -71,9 +82,10 @@ String intensityLabel(String code, List<IntensityPreset> presets) {
     if (preset.code == code) return preset.name;
   }
   return switch (code) {
-    IntensityCodes.fast => '快速',
-    IntensityCodes.standard => '标准',
-    IntensityCodes.deep => '深度',
+    IntensityCodes.fast => '不思考',
+    IntensityCodes.standard => '低',
+    IntensityCodes.deep => '高',
+    IntensityCodes.max => '最高',
     IntensityCodes.custom => '自定义',
     _ => code,
   };

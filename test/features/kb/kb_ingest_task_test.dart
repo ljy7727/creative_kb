@@ -122,9 +122,9 @@ void main() {
     expect(gateway.lastSystem, contains('仙侠设定/势力宗门'));
     expect(gateway.lastSystem, contains('宗门势力'));
     expect(gateway.lastSystem, contains('张小凡'));
-    // 标准档 temperature 0.7 / maxTokens 4096，且被单次上限 8192 透传。
-    expect(gateway.lastTemperature, closeTo(0.7, 1e-9));
-    expect(gateway.lastMaxTokens, 4096);
+    // 默认档的思考强度与输出上限原样传给接口。
+    expect(gateway.lastExtra, {'reasoning_effort': 'low'});
+    expect(gateway.lastMaxTokens, 16384);
   });
 
   test('唐朝示例：官职条目按 official Schema 解析朝代/品级/职权', () async {
@@ -166,9 +166,9 @@ void main() {
     await task.run(
       rawText: '（青云宗原文）',
       intensity: await standardIntensity(),
-      minMaxTokens: 8192,
+      minMaxTokens: 20000,
     );
-    expect(gateway.lastMaxTokens, 8192);
+    expect(gateway.lastMaxTokens, 20000);
   });
 
   test('输出疑似截断：重试提示要求压缩 cleaned/contentMd', () async {

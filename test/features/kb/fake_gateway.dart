@@ -15,6 +15,7 @@ class FakeKbAiGateway implements KbAiGateway {
   String lastSystem = '';
   String lastUser = '';
   double? lastTemperature;
+  Map<String, dynamic>? lastExtra;
   int? lastMaxTokens;
 
   void enqueue(String text) => _responses.add(text);
@@ -35,6 +36,7 @@ class FakeKbAiGateway implements KbAiGateway {
     lastSystem = system;
     lastUser = user;
     lastTemperature = temperature;
+    lastExtra = extra;
     lastMaxTokens = maxTokens;
     onDelta?.call(_responses.first);
     return KbAiCompletion(

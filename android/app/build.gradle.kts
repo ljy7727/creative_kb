@@ -1,8 +1,21 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// 正式签名：android/key.properties（不入库）用 signingProperties 指向仓库外的签名配置，
+// 该配置含 storeFile / storePassword / keyAlias / keyPassword。
+// 没有 key.properties 时回退到 debug 签名（CI 与其他开发机）；写了但读不到则直接报错。
+val releaseSigning: Properties? =
+    rootProject.file("key.properties").takeIf { it.exists() }?.let { pointer ->
+        val path = Properties().apply { pointer.inputStream().use { load(it) } }
+            .getProperty("signingProperties")
+            ?: error("android/key.properties 缺少 signingProperties")
+        Properties().apply { file(path).inputStream().use { load(it) } }
+    }
 
 android {
     namespace = "com.creativekb.creative_kb"
@@ -29,11 +42,22 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        releaseSigning?.let { props ->
+            fun value(key: String) = props.getProperty(key) ?: error("签名配置缺少 $key")
+            create("release") {
+                storeFile = file(value("storeFile"))
+                storePassword = value("storePassword")
+                keyAlias = value("keyAlias")
+                keyPassword = value("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig =
+                signingConfigs.getByName(if (releaseSigning != null) "release" else "debug")
         }
     }
 }

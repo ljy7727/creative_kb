@@ -46,7 +46,7 @@ class LlmPromptAiInvoker implements PromptAiInvoker {
 
     final pick = await _pickModel();
     if (pick == null) {
-      throw PromptAiException('先到「设置 → 模型厂商」填写 API Key 并启用一个模型');
+      throw PromptAiException('先到「设置 → DeepSeek」填写 API Key');
     }
     final apiKey = await _secureKeys.read(pick.$1.keyRef!);
     if (apiKey == null || apiKey.isEmpty) {

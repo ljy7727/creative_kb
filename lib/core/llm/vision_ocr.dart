@@ -1,6 +1,6 @@
 // 图片文字识别（OCR）：调用已配置厂商的视觉模型（OpenAI 兼容
 // chat/completions，content 数组含 image_url 的 base64 data URL）。
-// 兼容通义 qwen-vl 系列、智谱 glm-4v 系列等；无视觉模型时给出明确引导。
+// DeepSeek 只有部分模型能识图，与当前选用的对话模型无关，因此单独挑选。
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -9,6 +9,7 @@ import 'package:dio/dio.dart';
 import '../db/database.dart';
 import '../storage/secure_keys.dart';
 import '../tasks/usage_ledger.dart';
+import 'intensity.dart';
 import 'providers.dart';
 
 /// OCR 失败（面向用户的提示）。
@@ -38,7 +39,7 @@ class VisionOcrResult {
   final int outputTokens;
 }
 
-/// 视觉模型识别服务。
+/// 图片识别服务。
 class VisionOcrService {
   VisionOcrService(this._db, {Dio? dio, SecureKeys? secureKeys})
     : _dio =
@@ -83,7 +84,7 @@ class VisionOcrService {
     final picked = await _pickVisionModel();
     if (picked == null) {
       throw const VisionOcrException(
-        '未找到可用的视觉模型：请到设置配置支持图片识别的厂商（如通义 qwen-vl、智谱 glm-4v）的 Key 并拉取模型',
+        '没有能识别图片的模型：先到「设置 → DeepSeek」填写 API Key 并刷新模型列表',
       );
     }
     final apiKey = await _secureKeys.read(picked.$1.keyRef!);
@@ -114,6 +115,7 @@ class VisionOcrService {
         data: {
           'model': picked.$2.modelId,
           'temperature': 0,
+          ReasoningEffort.key: ReasoningEffort.none,
           'max_tokens': maxTokens,
           'messages': [
             {
@@ -199,8 +201,9 @@ class VisionOcrService {
     final candidates = <(ProviderRow, ModelRow)>[];
     for (final provider in await _db.providersDao.getAll()) {
       final keyRef = provider.keyRef;
+      if (provider.presetCode != DeepSeekProvider.code) continue;
       if (keyRef == null || keyRef.isEmpty) continue;
-      for (final model in await _db.modelsDao.activeByProvider(provider.id)) {
+      for (final model in await _db.modelsDao.byProvider(provider.id)) {
         if (looksVisionModel(modelId: model.modelId, tagsJson: model.tags)) {
           candidates.add((provider, model));
         }

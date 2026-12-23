@@ -9,9 +9,25 @@ abstract final class IntensityCodes {
   static const fast = 'fast';
   static const standard = 'standard';
   static const deep = 'deep';
+  static const max = 'max';
   static const custom = 'custom';
 
-  static const all = <String>[fast, standard, deep, custom];
+  /// 由浅到深，界面按此顺序展示。
+  static const all = <String>[fast, standard, deep, max, custom];
+}
+
+/// DeepSeek 的 reasoning_effort 取值：none 关闭思考，其余由浅到深。
+/// 官方约定：思考时 temperature 不生效；思考内容也计入 max_tokens。
+abstract final class ReasoningEffort {
+  static const key = 'reasoning_effort';
+  static const none = 'none';
+
+  static const labels = <String, String>{
+    none: '不思考',
+    'low': '低',
+    'high': '高',
+    'max': '最高',
+  };
 }
 
 /// 强度参数。JSON 形如：
@@ -59,8 +75,8 @@ class IntensityParams {
   final double? topP;
   final int? maxTokens;
 
-  /// 附加参数：deep 档的 stepByStep/vendorReasoning 为内部语义键（见
-  /// [_internalKeys]）；其余键视为厂商自定义请求体参数，调用时透传。
+  /// 附加参数：透传到请求体，如 [ReasoningEffort.key]；旧版本留下的
+  /// [_internalKeys] 除外。
   final Map<String, dynamic> extra;
 
   /// 按「单次上限」封顶；[cap] 为 null 或非正数表示不限。
@@ -77,8 +93,6 @@ class IntensityParams {
       extra: extra,
     );
   }
-
-  bool get requestsStepByStep => extra['stepByStep'] == true;
 
   Map<String, dynamic> toJson() => {
     if (temperature != null) 'temperature': temperature,
@@ -111,8 +125,7 @@ class IntensityParams {
     );
   }
 
-  /// 内部语义键：不进请求体。stepByStep 由提示词层表达；vendorReasoning
-  /// （auto）仅作展示，DeepSeek reasoner 换模由模型推荐逻辑处理（docs/02 A4）。
+  /// 旧版本预设里的内部键，不是接口参数，不能进请求体。
   static const _internalKeys = <String>{'stepByStep', 'vendorReasoning'};
 }
 

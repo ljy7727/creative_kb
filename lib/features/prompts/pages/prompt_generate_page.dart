@@ -229,7 +229,7 @@ class _PromptGeneratePageState extends ConsumerState<PromptGeneratePage> {
           ),
           const SizedBox(height: AppTheme.inset),
           Tooltip(
-            message: aiReady ? '' : '先到「设置 → 模型厂商」填写 API Key',
+            message: aiReady ? '' : '先到「设置 → DeepSeek」填写 API Key',
             child: FilledButton.icon(
               onPressed: (_busy || _selectedIds.isEmpty || !aiReady)
                   ? null
@@ -241,7 +241,7 @@ class _PromptGeneratePageState extends ConsumerState<PromptGeneratePage> {
           if (!aiReady) ...[
             const SizedBox(height: AppTheme.smallGap),
             Text(
-              '先到「设置 → 模型厂商」填写 API Key',
+              '先到「设置 → DeepSeek」填写 API Key',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),

@@ -123,7 +123,7 @@ void main() {
     ProvidersCompanion.insert(
       name: 'Test',
       baseUrl: 'https://example.invalid/v1',
-      presetCode: 'custom',
+      presetCode: 'deepseek',
       keyRef: Value(keyRef),
     ),
   );
@@ -278,6 +278,19 @@ void main() {
       expect(client.chatModels, hasLength(2));
     },
   );
+
+  test('其他厂商的旧配置不再参与 AI 调用', () async {
+    final id = await db.providersDao.add(
+      ProvidersCompanion.insert(
+        name: '旧厂商',
+        baseUrl: 'https://example.invalid/v1',
+        presetCode: 'custom',
+        keyRef: const Value('key'),
+      ),
+    );
+    await addModel(id, 'old-chat');
+    expect(await ChatModelAvailability(db).get(), isEmpty);
+  });
 
   test(
     'untagged legacy models use heuristic; explicit tags stay authoritative',

@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'appearance/app_backdrop.dart';
+import 'appearance/app_palette.dart';
 
 abstract final class AppTheme {
   static const seed = Color(0xFF0F766E);
@@ -72,15 +76,14 @@ abstract final class AppTheme {
   );
   static const cardCorners = BorderRadius.all(Radius.circular(radiusMedium));
   static const panelCorners = BorderRadius.all(Radius.circular(radiusLarge));
+  static const appleCorners = BorderRadius.all(Radius.circular(18));
   static const pillCorners = BorderRadius.all(Radius.circular(radiusPill));
   static const controlCorners = BorderRadius.all(
     Radius.circular(radiusControl),
   );
 
   static Color tertiaryTextColor(BuildContext context) =>
-      Theme.of(context).brightness == Brightness.dark
-      ? textTertiaryDark
-      : textTertiaryLight;
+      Theme.of(context).textTheme.bodySmall!.color!;
   static Color success(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark
       ? const Color(0xFF65D6A0)
@@ -103,52 +106,142 @@ abstract final class AppTheme {
     ] else ...const [Color(0xFF3369AA), Color(0xFF854B91), Color(0xFF715641)],
   ];
 
+  /// 状态栏图标的深浅；页面透明时系统猜不出来，必须写明。
+  static SystemUiOverlayStyle overlayStyle(bool dark) =>
+      (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark).copyWith(
+        statusBarColor: Colors.transparent,
+      );
+
   static EdgeInsets scrollPadding(BuildContext context) => listPadding.copyWith(
     top: sectionGap,
     bottom: gutter + MediaQuery.viewInsetsOf(context).bottom,
   );
 
   static ThemeData light({bool dense = false}) =>
-      _build(Brightness.light, dense);
-  static ThemeData dark({bool dense = false}) => _build(Brightness.dark, dense);
+      of(AppPalette.classicLight, dense: dense);
+  static ThemeData dark({bool dense = false}) =>
+      of(AppPalette.classicDark, dense: dense);
 
-  static ThemeData _build(Brightness brightness, bool dense) {
+  static final _built = <(String, bool, bool), ThemeData>{};
+
+  /// 某套主题的界面样式。[backdrop] 表示页面下面铺着画面或图片：
+  /// 页面底色改为透明，卡片隐约透出背景。
+  static ThemeData of(
+    AppPalette palette, {
+    bool dense = false,
+    bool backdrop = false,
+  }) => _built.putIfAbsent((
+    palette.id,
+    dense,
+    backdrop,
+  ), () => _build(palette, dense, backdrop));
+
+  /// 经典配色手工调过的色值；其他主题从页面、卡片、文字、强调色推出来。
+  static ColorScheme _scheme(AppPalette palette) {
+    final isDark = palette.dark;
+    final base = ColorScheme.fromSeed(
+      seedColor: palette.accent,
+      brightness: isDark ? Brightness.dark : Brightness.light,
+    );
+    if (palette.id.startsWith('classic')) {
+      return base.copyWith(
+        primary: palette.accent,
+        onPrimary: palette.onAccent,
+        primaryContainer: isDark
+            ? const Color(0xFF0C4A43)
+            : const Color(0xFFDDF0EB),
+        onPrimaryContainer: isDark
+            ? const Color(0xFFB6F2E8)
+            : const Color(0xFF0B4A44),
+        secondaryContainer: isDark
+            ? const Color(0xFF0C4A43)
+            : const Color(0xFFDDF0EB),
+        onSecondaryContainer: isDark
+            ? const Color(0xFFB6F2E8)
+            : const Color(0xFF0B4A44),
+        surface: palette.card,
+        surfaceContainerLowest: palette.page,
+        surfaceContainerLow: isDark ? const Color(0xFF1D2B28) : Colors.white,
+        surfaceContainer: isDark
+            ? const Color(0xFF223531)
+            : const Color(0xFFEEEDE7),
+        onSurface: palette.text,
+        onSurfaceVariant: palette.muted,
+        outlineVariant: isDark
+            ? const Color(0xFF2B3D38)
+            : const Color(0xFFE1E1DA),
+        outline: isDark ? const Color(0xFF4A6058) : const Color(0xFFB3BAB4),
+        error: isDark ? const Color(0xFFFFB4AB) : const Color(0xFFB3261E),
+      );
+    }
+    Color blend(Color from, Color to, double amount) =>
+        Color.lerp(from, to, amount)!;
+    final container = blend(palette.card, palette.accent, isDark ? 0.24 : 0.13);
+    final onContainer = blend(palette.accent, palette.text, 0.45);
+    return base.copyWith(
+      primary: palette.accent,
+      onPrimary: palette.onAccent,
+      primaryContainer: container,
+      onPrimaryContainer: onContainer,
+      secondaryContainer: container,
+      onSecondaryContainer: onContainer,
+      tertiary: blend(palette.accent, palette.muted, 0.5),
+      surface: palette.card,
+      surfaceContainerLowest: palette.page,
+      surfaceContainerLow: isDark
+          ? blend(palette.card, Colors.white, 0.03)
+          : palette.card,
+      surfaceContainer: blend(palette.card, palette.text, isDark ? 0.07 : 0.05),
+      surfaceContainerHigh: blend(palette.card, palette.text, 0.08),
+      surfaceContainerHighest: blend(palette.card, palette.text, 0.11),
+      onSurface: palette.text,
+      onSurfaceVariant: palette.muted,
+      outlineVariant: blend(palette.card, palette.text, isDark ? 0.15 : 0.12),
+      outline: blend(palette.card, palette.text, isDark ? 0.34 : 0.3),
+      error: isDark ? const Color(0xFFFFB4AB) : const Color(0xFFB3261E),
+      surfaceTint: Colors.transparent,
+    );
+  }
+
+  static ThemeData _build(AppPalette palette, bool dense, bool backdrop) {
     final target = dense ? denseTarget : touchTarget;
-    final isDark = brightness == Brightness.dark;
-    final scheme = ColorScheme.fromSeed(seedColor: seed, brightness: brightness)
-        .copyWith(
-          primary: isDark ? const Color(0xFF53C7BA) : seed,
-          onPrimary: isDark ? const Color(0xFF063F3A) : Colors.white,
-          primaryContainer: isDark
-              ? const Color(0xFF0C4A43)
-              : const Color(0xFFDDF0EB),
-          onPrimaryContainer: isDark
-              ? const Color(0xFFB6F2E8)
-              : const Color(0xFF0B4A44),
-          secondaryContainer: isDark
-              ? const Color(0xFF0C4A43)
-              : const Color(0xFFDDF0EB),
-          onSecondaryContainer: isDark
-              ? const Color(0xFFB6F2E8)
-              : const Color(0xFF0B4A44),
-          surface: isDark ? const Color(0xFF172321) : const Color(0xFFFFFEFC),
-          surfaceContainerLowest: isDark
-              ? const Color(0xFF111817)
-              : const Color(0xFFF6F5F1),
-          surfaceContainerLow: isDark ? const Color(0xFF1D2B28) : Colors.white,
-          surfaceContainer: isDark
-              ? const Color(0xFF223531)
-              : const Color(0xFFEEEDE7),
-          onSurface: isDark ? const Color(0xFFF3F7F4) : const Color(0xFF1F2624),
-          onSurfaceVariant: isDark
-              ? const Color(0xFFC1D0C9)
-              : const Color(0xFF4F5B57),
-          outlineVariant: isDark
-              ? const Color(0xFF2B3D38)
-              : const Color(0xFFE1E1DA),
-          outline: isDark ? const Color(0xFF4A6058) : const Color(0xFFB3BAB4),
-          error: isDark ? const Color(0xFFFFB4AB) : const Color(0xFFB3261E),
-        );
+    final isDark = palette.dark;
+    final apple = palette.apple;
+    final scheme = _scheme(palette);
+    final classic = palette.id.startsWith('classic');
+    final faint = !classic
+        ? palette.muted
+        : isDark
+        ? textTertiaryDark
+        : textTertiaryLight;
+    final surfaces = AppSurfaces(
+      // 遮罩已保证文字清楚，卡片可以放心透出画面。
+      card: scheme.surface.withValues(
+        alpha: !backdrop
+            ? 1
+            : apple
+            ? 0.78
+            : 0.64,
+      ),
+      bar: (backdrop ? scheme.surface : scheme.surfaceContainerLowest)
+          .withValues(alpha: backdrop ? 0.92 : 1),
+      sidebar: (backdrop ? scheme.surface : scheme.surfaceContainer).withValues(
+        alpha: backdrop ? 0.8 : 1,
+      ),
+      cardShape: RoundedRectangleBorder(
+        borderRadius: apple ? appleCorners : cardCorners,
+        side: apple
+            ? BorderSide.none
+            : BorderSide(
+                color: backdrop
+                    ? scheme.onSurface.withValues(alpha: 0.12)
+                    : scheme.outlineVariant,
+              ),
+      ),
+    );
+    final fieldColor = apple
+        ? Color.lerp(palette.card, palette.text, 0.07)!
+        : scheme.surface.withValues(alpha: backdrop ? 0.86 : 1);
     final base = ThemeData(
       colorScheme: scheme,
       useMaterial3: true,
@@ -185,14 +278,14 @@ abstract final class AppTheme {
       bodySmall: text.bodySmall?.copyWith(
         fontSize: 12.5,
         height: 19 / 12.5,
-        color: isDark ? textTertiaryDark : textTertiaryLight,
+        color: faint,
       ),
       labelSmall: text.labelSmall?.copyWith(
         fontSize: 12,
         height: 17 / 12,
         fontWeight: FontWeight.w400,
         letterSpacing: 0,
-        color: isDark ? textTertiaryDark : textTertiaryLight,
+        color: faint,
       ),
       labelMedium: text.labelMedium?.copyWith(
         fontSize: 12.5,
@@ -210,12 +303,21 @@ abstract final class AppTheme {
 
     final inputBorder = OutlineInputBorder(
       borderRadius: controlCorners,
-      borderSide: BorderSide(color: scheme.outline),
+      borderSide: apple ? BorderSide.none : BorderSide(color: scheme.outline),
     );
 
     return base.copyWith(
       textTheme: textTheme,
-      cardColor: scheme.surface,
+      extensions: [surfaces],
+      cardColor: surfaces.card,
+      pageTransitionsTheme: backdrop
+          ? const PageTransitionsTheme(
+              builders: {
+                TargetPlatform.android: FadeThroughTransitions(),
+                TargetPlatform.windows: FadeThroughTransitions(),
+              },
+            )
+          : null,
       popupMenuTheme: PopupMenuThemeData(
         color: scheme.surfaceContainerLow,
         textStyle: textTheme.bodyMedium?.copyWith(color: scheme.onSurface),
@@ -224,25 +326,27 @@ abstract final class AppTheme {
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: scheme.surfaceContainerLow,
       ),
-      scaffoldBackgroundColor: scheme.surfaceContainerLowest,
+      scaffoldBackgroundColor: backdrop
+          ? Colors.transparent
+          : scheme.surfaceContainerLowest,
       dividerTheme: DividerThemeData(
         color: scheme.outlineVariant,
         thickness: 1,
         space: 1,
       ),
       cardTheme: CardThemeData(
-        color: scheme.surface,
+        color: surfaces.card,
         elevation: 0,
         margin: EdgeInsets.zero,
         clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(
-          borderRadius: cardCorners,
-          side: BorderSide(color: scheme.outlineVariant),
-        ),
+        shape: surfaces.cardShape,
       ),
       appBarTheme: AppBarTheme(
-        backgroundColor: scheme.surfaceContainerLowest,
+        backgroundColor: backdrop
+            ? Colors.transparent
+            : scheme.surfaceContainerLowest,
         foregroundColor: scheme.onSurface,
+        systemOverlayStyle: overlayStyle(isDark),
         elevation: 0,
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
@@ -269,7 +373,7 @@ abstract final class AppTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: scheme.surface,
+        fillColor: fieldColor,
         isDense: true,
         contentPadding: EdgeInsets.symmetric(
           horizontal: 12,
@@ -290,9 +394,7 @@ abstract final class AppTheme {
         focusedBorder: inputBorder.copyWith(
           borderSide: BorderSide(color: scheme.primary, width: 1.5),
         ),
-        hintStyle: textTheme.bodyMedium?.copyWith(
-          color: isDark ? textTertiaryDark : textTertiaryLight,
-        ),
+        hintStyle: textTheme.bodyMedium?.copyWith(color: faint),
         labelStyle: textTheme.bodyMedium?.copyWith(
           color: scheme.onSurfaceVariant,
         ),
@@ -314,7 +416,8 @@ abstract final class AppTheme {
           tapTargetSize: dense ? MaterialTapTargetSize.shrinkWrap : null,
           padding: const EdgeInsets.symmetric(horizontal: 14),
           shape: const RoundedRectangleBorder(borderRadius: controlCorners),
-          side: BorderSide(color: scheme.outline),
+          side: apple ? BorderSide.none : BorderSide(color: scheme.outline),
+          backgroundColor: apple || backdrop ? fieldColor : null,
           textStyle: textTheme.labelLarge,
         ),
       ),
@@ -339,7 +442,9 @@ abstract final class AppTheme {
       ),
       chipTheme: ChipThemeData(
         shape: const RoundedRectangleBorder(borderRadius: controlCorners),
-        side: BorderSide(color: scheme.outlineVariant),
+        side: apple
+            ? BorderSide.none
+            : BorderSide(color: scheme.outlineVariant),
         backgroundColor: scheme.surfaceContainerLow,
         selectedColor: scheme.primaryContainer,
         showCheckmark: false,
@@ -408,4 +513,43 @@ abstract final class AppTheme {
       ),
     );
   }
+}
+
+/// 会透出背景的几处底色与卡片外形，随主题变化。
+class AppSurfaces extends ThemeExtension<AppSurfaces> {
+  const AppSurfaces({
+    required this.card,
+    required this.bar,
+    required this.sidebar,
+    required this.cardShape,
+  });
+
+  /// 卡片与分栏面板。
+  final Color card;
+
+  /// 手机底部导航，要比卡片更实。
+  final Color bar;
+  final Color sidebar;
+  final RoundedRectangleBorder cardShape;
+
+  static AppSurfaces of(BuildContext context) {
+    final theme = Theme.of(context);
+    return theme.extension<AppSurfaces>() ??
+        AppSurfaces(
+          card: theme.colorScheme.surface,
+          bar: theme.colorScheme.surfaceContainerLowest,
+          sidebar: theme.colorScheme.surfaceContainer,
+          cardShape: RoundedRectangleBorder(
+            borderRadius: AppTheme.cardCorners,
+            side: BorderSide(color: theme.colorScheme.outlineVariant),
+          ),
+        );
+  }
+
+  @override
+  AppSurfaces copyWith() => this;
+
+  @override
+  AppSurfaces lerp(AppSurfaces? other, double t) =>
+      other == null || t < 0.5 ? this : other;
 }

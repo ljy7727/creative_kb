@@ -1,9 +1,9 @@
 name: creative_kb
-description: "创作知识库：面向小说等创作的本地灵感、提示词与资料管理应用（Windows + Android）。"
+description: "藏墨阁：面向小说等创作的本地灵感、提示词与资料管理应用（Windows + Android）。"
 publish_to: 'none'
 
 # 版本号唯一来源，发版步骤见 docs/03-质量与发布.md。
-version: 0.7.4
+version: 0.8.0
 
 environment:
   sdk: ^3.13.5
@@ -49,3 +49,63 @@ flutter:
   assets:
     - assets/books/how-to-live-better/
     - assets/books/liyupi-ai-guide/
+    # 动态主题的静态图与桌面图标预览
+    - assets/scenes/
+    - assets/icons/
+
+  # 动态主题的画面，由 tool/build_scenes.py 生成
+  shaders:
+    - shaders/galaxy.frag
+    - shaders/blackhole.frag
+    - shaders/nebula.frag
+    - shaders/saturn.frag
+    - shaders/meteor.frag
+    - shaders/moon.frag
+    - shaders/dawn.frag
+    - shaders/startrail.frag
+    - shaders/eclipse.frag
+    - shaders/voyage.frag
+    - shaders/blank.frag
+    - shaders/window.frag
+    - shaders/glass.frag
+    - shaders/ceramic.frag
+    - shaders/cotton.frag
+    - shaders/silver.frag
+    - shaders/pearl.frag
+    - shaders/swiss.frag
+    - shaders/aurora.frag
+    - shaders/rain.frag
+    - shaders/deepsea.frag
+    - shaders/dunes.frag
+    - shaders/firefly.frag
+    - shaders/snow.frag
+    - shaders/ink.frag
+    - shaders/sakura.frag
+    - shaders/porcelain.frag
+    - shaders/silk.frag
+    - shaders/gold.frag
+    - shaders/terrain.frag
+    - shaders/lichun.frag
+    - shaders/yushui.frag
+    - shaders/jingzhe.frag
+    - shaders/chunfen.frag
+    - shaders/qingming.frag
+    - shaders/guyu.frag
+    - shaders/lixia.frag
+    - shaders/xiaoman.frag
+    - shaders/mangzhong.frag
+    - shaders/xiazhi.frag
+    - shaders/xiaoshu.frag
+    - shaders/dashu.frag
+    - shaders/liqiu.frag
+    - shaders/chushu.frag
+    - shaders/bailu.frag
+    - shaders/qiufen.frag
+    - shaders/hanlu.frag
+    - shaders/shuangjiang.frag
+    - shaders/lidong.frag
+    - shaders/xiaoxue.frag
+    - shaders/daxue.frag
+    - shaders/dongzhi.frag
+    - shaders/xiaohan.frag
+    - shaders/dahan.frag

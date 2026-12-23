@@ -90,7 +90,7 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.creativekb" "\0"
-            VALUE "FileDescription", "creative_kb" "\0"
+            VALUE "FileDescription", L"\x85CF\x58A8\x9601" L"\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "creative_kb" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.creativekb. All rights reserved." "\0"

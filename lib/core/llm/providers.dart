@@ -1,5 +1,5 @@
-/// 厂商预设与运行时配置（docs/02 A2）。
-/// presetCode 取值与 providers 表约定一致：deepseek|qwen|doubao|zhipu|custom。
+/// 厂商与运行时配置（docs/02 A2）。
+/// 只支持 DeepSeek；旧版本可能留下 qwen|doubao|zhipu|custom 的记录。
 /// API Key 不入库：数据库只存 keyRef 引用名（buildKeyRef），密文在 secure storage。
 library;
 
@@ -78,25 +78,10 @@ bool isLocalNetworkHost(String host) {
   return false;
 }
 
-/// 内置厂商预设（docs/02 A2，baseUrl 见 docs/01 第三节）。
-enum ProviderPreset {
-  deepseek('DeepSeek', 'https://api.deepseek.com/v1'),
-  qwen('通义千问', 'https://dashscope.aliyuncs.com/compatible-mode/v1'),
-  doubao('豆包', 'https://ark.cn-beijing.volces.com/api/v3'),
-  zhipu('智谱', 'https://open.bigmodel.cn/api/paas/v4'),
-  custom('自定义', '');
-
-  const ProviderPreset(this.displayName, this.baseUrl);
-
-  final String displayName;
-
-  /// custom 档 baseUrl 为空串，由用户在设置页填写。
-  final String baseUrl;
-
-  static ProviderPreset byCode(String code) {
-    for (final p in ProviderPreset.values) {
-      if (p.name == code) return p;
-    }
-    return ProviderPreset.custom;
-  }
+/// 唯一支持的模型厂商（docs/02 A2）。
+abstract final class DeepSeekProvider {
+  /// providers.presetCode 取值；其他取值是旧版本留下的厂商，不再参与 AI 调用。
+  static const code = 'deepseek';
+  static const displayName = 'DeepSeek';
+  static const baseUrl = 'https://api.deepseek.com/v1';
 }

@@ -27,28 +27,9 @@ class InMemoryKeyStore implements KeyStore {
 }
 
 void main() {
-  group('厂商预设（A2，baseUrl 见 docs/01）', () {
-    test('四个内置预设的 baseUrl 与规格一致', () {
-      expect(ProviderPreset.deepseek.baseUrl, 'https://api.deepseek.com/v1');
-      expect(
-        ProviderPreset.qwen.baseUrl,
-        'https://dashscope.aliyuncs.com/compatible-mode/v1',
-      );
-      expect(
-        ProviderPreset.doubao.baseUrl,
-        'https://ark.cn-beijing.volces.com/api/v3',
-      );
-      expect(
-        ProviderPreset.zhipu.baseUrl,
-        'https://open.bigmodel.cn/api/paas/v4',
-      );
-    });
-
-    test('custom 档 baseUrl 留空由用户填写；byCode 未知名回落 custom', () {
-      expect(ProviderPreset.custom.baseUrl, isEmpty);
-      expect(ProviderPreset.byCode('zhipu'), ProviderPreset.zhipu);
-      expect(ProviderPreset.byCode('nope'), ProviderPreset.custom);
-    });
+  test('DeepSeek 接口地址通过安全校验', () {
+    expect(validateProviderBaseUrl(DeepSeekProvider.baseUrl), isNull);
+    expect(Uri.parse(DeepSeekProvider.baseUrl).host, 'api.deepseek.com');
   });
 
   group('keyRef 生成（docs/00 D2：key_deepseek_main 形态）', () {

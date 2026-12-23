@@ -57,7 +57,7 @@ class LlmClientKbAiGateway implements KbAiGateway {
   }) async {
     final picked = await pickKbChatModel(_db);
     if (picked == null) {
-      throw const KbAiNotConfiguredException('未配置可用模型，请先到设置添加厂商并拉取模型');
+      throw const KbAiNotConfiguredException('先到「设置 → DeepSeek」填写 API Key');
     }
     final apiKey = await _secureKeys.read(picked.provider.keyRef!);
     if (apiKey == null || apiKey.isEmpty) {

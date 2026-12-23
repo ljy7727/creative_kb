@@ -1,5 +1,4 @@
 import 'package:creative_kb/app.dart';
-import 'package:creative_kb/features/shell/app_shell.dart';
 import 'package:creative_kb/features/shell/shell_sidebar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -41,23 +40,31 @@ void main() {
     expect(sidebar.mode, SidebarMode.icons);
   });
 
-  testWidgets('窄屏固定四入口，通过更多可切换到设置页', (tester) async {
-    tester.view.physicalSize = const Size(500, 900);
+  testWidgets('窄屏底部导航左右滑动可直达全部入口，选中项保持可见', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
+    // 手机系统字体调大时也不能溢出。
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     addTearDown(tester.view.reset);
 
     await pumpApp(tester);
 
-    expect(find.byKey(const ValueKey('bottom-nav')), findsOneWidget);
-    expect(find.byType(NavigationBar), findsNothing);
-    expect(find.text('更多'), findsOneWidget);
-    await tester.tap(find.text('更多'));
+    final nav = find.byKey(const ValueKey('bottom-nav'));
+    Finder entry(String title) =>
+        find.descendant(of: nav, matching: find.text(title));
+    expect(nav, findsOneWidget);
+    expect(find.text('更多'), findsNothing);
+    expect(entry('灵感'), findsOneWidget);
+    expect(entry('设置'), findsNothing);
+
+    await tester.drag(nav, const Offset(-600, 0));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('设置'));
+    await tester.tap(entry('设置'));
     await tester.pumpAndSettle();
-    // 占位页与底栏都含「设置」文案。
-    expect(find.text('设置'), findsWidgets);
-    expect(find.byType(AppShell), findsOneWidget);
+    expect(find.text('数据库未初始化，请从应用主入口启动后再配置。'), findsOneWidget);
+    expect(entry('设置').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('桌面快捷键切换模块，短窗口导航可滚动', (tester) async {
@@ -84,7 +91,7 @@ void main() {
 
     final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
     expect(app.theme?.useMaterial3, isTrue);
-    expect(app.title, '创作知识库');
+    expect(app.title, '藏墨阁');
     expect(app.locale, const Locale('zh'));
     expect(app.supportedLocales, contains(const Locale('zh')));
     expect(app.localizationsDelegates, isNotNull);

@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 
 import '../db/database.dart';
 import 'model_catalog.dart';
+import 'providers.dart';
 
 typedef ChatModelChoice = ({ProviderRow provider, ModelRow model});
 
@@ -21,14 +22,16 @@ class ChatModelAvailability {
 
   JoinedSelectStatement<HasResultSet, dynamic> _query() =>
       db.select(db.models).join([
-        innerJoin(
-          db.providers,
-          db.providers.id.equalsExp(db.models.providerId),
-        ),
-      ])..orderBy([
-        OrderingTerm.asc(db.providers.id),
-        OrderingTerm.asc(db.models.id),
-      ]);
+          innerJoin(
+            db.providers,
+            db.providers.id.equalsExp(db.models.providerId),
+          ),
+        ])
+        ..where(db.providers.presetCode.equals(DeepSeekProvider.code))
+        ..orderBy([
+          OrderingTerm.asc(db.providers.id),
+          OrderingTerm.asc(db.models.id),
+        ]);
 
   List<ChatModelChoice> _choices(List<TypedResult> rows) => [
     for (final row in rows)

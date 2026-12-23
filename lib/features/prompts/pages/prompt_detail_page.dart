@@ -148,7 +148,7 @@ class PromptDetailView extends ConsumerWidget {
             Tooltip(
               message: aiReady
                   ? '让 AI 找出可替换的内容，标成变量'
-                  : '先到「设置 → 模型厂商」填写 API Key',
+                  : '先到「设置 → DeepSeek」填写 API Key',
               child: OutlinedButton.icon(
                 onPressed: aiReady
                     ? () => _extractVariables(context, ref, prompt)

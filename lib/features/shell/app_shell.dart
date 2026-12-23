@@ -151,43 +151,6 @@ class _AppShellState extends ConsumerState<AppShell> {
     }
   }
 
-  void _showMore() {
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: SingleChildScrollView(
-          padding: AppTheme.popupPadding,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                key: const ValueKey('more-global-search'),
-                leading: const Icon(Icons.search),
-                title: const Text('全局搜索'),
-                onTap: () {
-                  Navigator.pop(sheetContext);
-                  _openSearch();
-                },
-              ),
-              const Divider(),
-              for (var i = 3; i < _tabs.length; i++)
-                ListTile(
-                  leading: Icon(_tabs[i].icon),
-                  title: Text(_tabs[i].title),
-                  selected: i == _index,
-                  onTap: () {
-                    Navigator.pop(sheetContext);
-                    _select(i);
-                  },
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return CallbackShortcuts(
@@ -272,7 +235,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                       tabs: _tabs,
                       selectedIndex: _index,
                       onSelected: _select,
-                      onMore: _showMore,
+                      onSearch: _openSearch,
                     )
                   : null,
             );
@@ -283,57 +246,112 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 }
 
-class _BottomNavBar extends StatelessWidget {
+/// 手机底部导航：八个入口加搜索排成一行，左右滑动选择，选中项自动滚到可见处。
+class _BottomNavBar extends StatefulWidget {
   const _BottomNavBar({
     super.key,
     required this.tabs,
     required this.selectedIndex,
     required this.onSelected,
-    required this.onMore,
+    required this.onSearch,
   });
 
   final List<ShellTab> tabs;
   final int selectedIndex;
   final ValueChanged<int> onSelected;
-  final VoidCallback onMore;
+  final VoidCallback onSearch;
+
+  @override
+  State<_BottomNavBar> createState() => _BottomNavBarState();
+}
+
+class _BottomNavBarState extends State<_BottomNavBar> {
+  final _scroll = ScrollController();
+  double _itemWidth = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // 键盘收起后导航栏会重建，需回到选中项所在位置。
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(jump: true));
+  }
+
+  @override
+  void didUpdateWidget(_BottomNavBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selectedIndex != widget.selectedIndex) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// 把选中项滚到中间，两侧的入口也能看到。
+  void _reveal({bool jump = false}) {
+    if (!mounted || !_scroll.hasClients) return;
+    final position = _scroll.position;
+    final target =
+        ((widget.selectedIndex + 0.5) * _itemWidth -
+                position.viewportDimension / 2)
+            .clamp(0.0, position.maxScrollExtent);
+    if (jump) {
+      _scroll.jumpTo(target);
+    } else {
+      _scroll.animateTo(
+        target,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final count = widget.tabs.length + 1;
     return Container(
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerLowest,
+        color: AppSurfaces.of(context).bar,
         border: Border(top: BorderSide(color: scheme.outlineVariant)),
       ),
       child: SafeArea(
         top: false,
         child: SizedBox(
           height: 64,
-          child: Row(
-            children: [
-              for (var i = 0; i < 3; i++)
-                Expanded(
-                  child: _BottomNavItem(
-                    tab: tabs[i],
-                    selected: i == selectedIndex,
-                    onTap: () => onSelected(i),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // 一屏放不下时露出半个入口，提示还能往旁边滑。
+              final fit = constraints.maxWidth / count;
+              final visible = (constraints.maxWidth / 72).floor() - 0.5;
+              _itemWidth = fit >= 72 ? fit : constraints.maxWidth / visible;
+              return ListView(
+                controller: _scroll,
+                scrollDirection: Axis.horizontal,
+                itemExtent: _itemWidth,
+                children: [
+                  for (var i = 0; i < widget.tabs.length; i++)
+                    _BottomNavItem(
+                      title: widget.tabs[i].title,
+                      icon: widget.tabs[i].icon,
+                      selectedIcon: widget.tabs[i].selectedIcon,
+                      selected: i == widget.selectedIndex,
+                      onTap: () => widget.onSelected(i),
+                    ),
+                  _BottomNavItem(
+                    key: const ValueKey('nav-search'),
+                    title: '搜索',
+                    icon: Icons.search,
+                    selectedIcon: Icons.search,
+                    selected: false,
+                    onTap: widget.onSearch,
                   ),
-                ),
-              Expanded(
-                child: _BottomNavItem(
-                  tab: ShellTab(
-                    title: selectedIndex >= 3
-                        ? tabs[selectedIndex].title
-                        : '更多',
-                    icon: Icons.grid_view_outlined,
-                    selectedIcon: Icons.grid_view_rounded,
-                    page: const SizedBox.shrink(),
-                  ),
-                  selected: selectedIndex >= 3,
-                  onTap: onMore,
-                ),
-              ),
-            ],
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -343,12 +361,17 @@ class _BottomNavBar extends StatelessWidget {
 
 class _BottomNavItem extends StatelessWidget {
   const _BottomNavItem({
-    required this.tab,
+    super.key,
+    required this.title,
+    required this.icon,
+    required this.selectedIcon,
     required this.selected,
     required this.onTap,
   });
 
-  final ShellTab tab;
+  final String title;
+  final IconData icon;
+  final IconData selectedIcon;
   final bool selected;
   final VoidCallback onTap;
 
@@ -358,8 +381,8 @@ class _BottomNavItem extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       borderRadius: AppTheme.cardCorners,
-      child: SizedBox(
-        width: 76,
+      child: Semantics(
+        selected: selected,
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -372,7 +395,7 @@ class _BottomNavItem extends StatelessWidget {
                 borderRadius: AppTheme.pillCorners,
               ),
               child: Icon(
-                selected ? tab.selectedIcon : tab.icon,
+                selected ? selectedIcon : icon,
                 size: 22,
                 color: selected
                     ? scheme.onPrimaryContainer
@@ -381,7 +404,7 @@ class _BottomNavItem extends StatelessWidget {
             ),
             const SizedBox(height: AppTheme.tinyGap),
             Text(
-              tab.title,
+              title,
               maxLines: 1,
               softWrap: false,
               overflow: TextOverflow.clip,

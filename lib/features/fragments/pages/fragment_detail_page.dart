@@ -224,7 +224,7 @@ class _DetailBody extends ConsumerWidget {
                 footer: meta == null || !hasRun
                     ? null
                     : '${meta.model.isEmpty ? '未知模型' : meta.model}，'
-                          '${intensityLabel(meta.presetCode, presets)}强度，'
+                          '思考强度：${intensityLabel(meta.presetCode, presets)}，'
                           '输入 ${meta.inputTokens} / 输出 ${meta.outputTokens} token，'
                           '${fullTime(meta.ts)}',
               ),
@@ -266,7 +266,7 @@ class _DetailBody extends ConsumerWidget {
     final code = await showDialog<String>(
       context: context,
       builder: (dialogContext) => SimpleDialog(
-        title: Text(hasRun ? '选择强度重新整理' : '选择整理强度'),
+        title: Text(hasRun ? '选择思考强度重新整理' : '选择思考强度'),
         children: [
           for (final preset in presets)
             ListTile(

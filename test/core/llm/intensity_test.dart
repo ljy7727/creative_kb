@@ -9,7 +9,6 @@ void main() {
     );
     expect(params.temperature, 0.7);
     expect(params.maxTokens, 4096);
-    expect(params.requestsStepByStep, isFalse);
 
     final chat = params.toChatParams();
     expect(chat.temperature, 0.7);
@@ -18,12 +17,11 @@ void main() {
     expect(chat.extra, isNull);
   });
 
-  test('deep 种子：stepByStep 不进请求体，厂商参数原样透传', () {
+  test('旧版 deep 种子：stepByStep 不进请求体，厂商参数原样透传', () {
     final params = IntensityParams.fromJsonString(
       '{"temperature":0.5,"maxTokens":8192,'
       '"extra":{"stepByStep":true,"vendorReasoning":"auto","enable_thinking":true}}',
     );
-    expect(params.requestsStepByStep, isTrue);
     final chat = params.toChatParams();
     expect(chat.temperature, 0.5);
     expect(chat.maxTokens, 8192);
@@ -71,7 +69,7 @@ void main() {
     expect(parsed.extra, {'k': 1});
   });
 
-  test('IntensityCodes 与种子表四档一致（docs/02 A4）', () {
-    expect(IntensityCodes.all, ['fast', 'standard', 'deep', 'custom']);
+  test('IntensityCodes 与种子表一致（docs/02 A4）', () {
+    expect(IntensityCodes.all, ['fast', 'standard', 'deep', 'max', 'custom']);
   });
 }

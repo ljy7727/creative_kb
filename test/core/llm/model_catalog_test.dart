@@ -57,6 +57,20 @@ void main() {
       expect(ModelTagger.tag('glm-4v-plus').first, 'vision');
     });
 
+    test('DeepSeek 现行模型：都能对话和思考，只有 flash 能识图', () {
+      expect(ModelTagger.tag('deepseek-flash'), [
+        'general',
+        'reasoning',
+        'vision',
+        'long_context',
+      ]);
+      expect(ModelTagger.tag('deepseek-v4-pro'), [
+        'general',
+        'reasoning',
+        'long_context',
+      ]);
+    });
+
     test('含 embed → embedding（不再叠加其他标签）', () {
       expect(ModelTagger.tag('text-embedding-v3'), ['embedding']);
       expect(ModelTagger.tag('embedding-3'), ['embedding']);
@@ -167,6 +181,27 @@ void main() {
         (r) => r.modelId == 'deepseek-reasoner',
       );
       expect(reasonerRow.tags, contains('reasoning'));
+    });
+
+    test('厂商下线的模型在刷新后移除；空列表不清理', () async {
+      const provider = ProviderConfig(
+        name: 'DeepSeek',
+        baseUrl: 'https://api.deepseek.com/v1',
+        apiKey: 'k',
+      );
+      Future<void> refresh(List<String> ids) => ModelCatalog(
+        _StaticClient(ids),
+        db,
+      ).refresh(provider: provider, providerId: providerId);
+      Future<List<String>> ids() async => [
+        for (final row in await db.modelsDao.byProvider(providerId))
+          row.modelId,
+      ];
+      await refresh(['deepseek-chat']);
+      await refresh(['deepseek-flash', 'deepseek-v4-pro']);
+      expect(await ids(), ['deepseek-flash', 'deepseek-v4-pro']);
+      await refresh([]);
+      expect(await ids(), hasLength(2));
     });
 
     test('重复拉取保留用户手动改过的 tags；新模型走启发式', () async {

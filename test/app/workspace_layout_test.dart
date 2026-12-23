@@ -75,26 +75,25 @@ void main() {
           tester
               .widget<ShellSidebar>(find.byType(ShellSidebar))
               .onSelected(index);
-        } else if (index < 3) {
-          await tester.tap(find.text(['灵感', '提示词', '资料库'][index]).last);
         } else {
           final nav = find.byKey(const ValueKey('bottom-nav'));
-          final label = find
-              .descendant(of: nav, matching: find.byType(InkWell))
-              .last;
-          await tester.tap(label);
+          final entry = find.descendant(
+            of: nav,
+            matching: find.text(
+              ['灵感', '提示词', '资料库', '书籍', '备忘录', '密码本', '用量', '设置'][index],
+            ),
+          );
+          await tester.scrollUntilVisible(
+            entry,
+            60,
+            scrollable: find
+                .descendant(of: nav, matching: find.byType(Scrollable))
+                .first,
+          );
           await tester.pumpAndSettle();
-          final destination = find
-              .text(['灵感', '提示词', '资料库', '书籍', '备忘录', '密码本', '用量', '设置'][index])
-              .last;
-          await tester.ensureVisible(destination);
-          await tester.pumpAndSettle();
-          await tester.tap(destination);
+          await tester.tap(entry);
         }
         await tester.pumpAndSettle();
-        if (size.width < 700 && index >= 3) {
-          expect(find.byType(BottomSheet), findsNothing);
-        }
       }
 
       const names = [

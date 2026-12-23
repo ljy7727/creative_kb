@@ -1,7 +1,6 @@
 // 设置页 providers：安全读库 + 厂商/模型/设置项/更新/备份服务。
 import 'dart:io';
 
-import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
@@ -13,6 +12,7 @@ import '../../../core/llm/model_catalog.dart';
 import '../../../core/seed/app_data_dir.dart';
 import '../../../core/storage/secure_keys.dart';
 import '../../../core/update/update_checker.dart';
+import '../../../shared/appearance/photo_library.dart';
 import '../../memos/providers/memos_providers.dart' show secretBoxProvider;
 import '../services/backup_service.dart';
 import '../services/markdown_export.dart';
@@ -77,6 +77,7 @@ final backupServiceProvider = FutureProvider<BackupService?>((ref) async {
     exportsDir: Directory(p.join(dir.path, 'exports')),
     // 备忘录图片目录（与 MemoImageStore 同一布局），随备份包导出/还原。
     memosDir: Directory(p.join(dir.path, 'memos')),
+    backgroundsDir: Directory(p.join(dir.path, PhotoLibrary.folder)),
     markdownExporter: markdownFromSnapshot,
     secretBox: ref.watch(secretBoxProvider),
     maxSchemaVersion: db.schemaVersion,
@@ -87,19 +88,6 @@ final backupServiceProvider = FutureProvider<BackupService?>((ref) async {
     },
   );
 });
-
-/// 外观主题模式（app_settings `ui.theme_mode`），无数据库时跟随系统。
-final themeModeProvider = StreamProvider<ThemeMode>((ref) {
-  final db = ref.watch(settingsDbProvider);
-  if (db == null) return Stream.value(ThemeMode.system);
-  return db.appSettingsDao.watch(AppSettingKeys.themeMode).map(parseThemeMode);
-});
-
-ThemeMode parseThemeMode(String? value) => switch (value) {
-  'light' => ThemeMode.light,
-  'dark' => ThemeMode.dark,
-  _ => ThemeMode.system,
-};
 
 /// 启动时自动检查开关（默认开，docs/02 A6）。
 final updateAutoCheckProvider = StreamProvider<bool>((ref) {

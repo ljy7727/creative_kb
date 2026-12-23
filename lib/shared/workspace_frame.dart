@@ -79,7 +79,6 @@ class MasterDetailLayout extends StatelessWidget {
           ],
         );
         if (!panes) return scroll;
-        final scheme = Theme.of(context).colorScheme;
         final list = RecordListStyle(
           flat: true,
           child: fixedFilters
@@ -123,10 +122,10 @@ class MasterDetailLayout extends StatelessWidget {
                     child: Material(
                       shape: RoundedRectangleBorder(
                         borderRadius: AppTheme.panelCorners,
-                        side: BorderSide(color: scheme.outlineVariant),
+                        side: AppSurfaces.of(context).cardShape.side,
                       ),
                       clipBehavior: Clip.antiAlias,
-                      color: scheme.surface,
+                      color: AppSurfaces.of(context).card,
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -186,7 +185,7 @@ class WorkspaceDetail extends StatelessWidget {
     final bar = AppBar(
       primary: !embedded,
       automaticallyImplyLeading: !embedded,
-      backgroundColor: embedded ? Theme.of(context).colorScheme.surface : null,
+      backgroundColor: embedded ? Colors.transparent : null,
       title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
       actionsPadding: const EdgeInsets.only(right: AppTheme.controlGap),
       actions: [

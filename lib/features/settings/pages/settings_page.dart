@@ -9,10 +9,9 @@ import '../../../shared/workspace_header.dart';
 import '../providers/settings_providers.dart';
 import '../widgets/appearance_section.dart';
 import '../widgets/data_section.dart';
-import '../widgets/embedding_section.dart';
+import '../widgets/deepseek_section.dart';
 import '../widgets/intensity_section.dart';
 import '../widgets/model_prices_section.dart';
-import '../widgets/providers_section.dart';
 import '../widgets/quota_section.dart';
 import '../widgets/schema_section.dart';
 import '../widgets/update_section.dart';
@@ -27,8 +26,7 @@ class SettingsPage extends ConsumerStatefulWidget {
 class _SettingsPageState extends ConsumerState<SettingsPage> {
   static const _sections = <(String, IconData, Widget)>[
     ('外观', Icons.palette_outlined, AppearanceSection()),
-    ('模型厂商', Icons.vpn_key_outlined, ProvidersSection()),
-    ('语义检索模型', Icons.hub_outlined, EmbeddingSection()),
+    ('DeepSeek', Icons.vpn_key_outlined, DeepSeekSection()),
     ('思考强度', Icons.psychology_outlined, IntensitySection()),
     ('额度上限', Icons.speed_outlined, QuotaSection()),
     ('模型单价', Icons.payments_outlined, ModelPricesSection()),
@@ -92,7 +90,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
     const header = WorkspaceHeader(
       title: '设置',
-      subtitle: '连接 AI 模型，调整使用习惯，备份数据。',
+      subtitle: '连接 DeepSeek，调整使用习惯，备份数据。',
     );
     return Scaffold(
       body: LayoutBuilder(
@@ -101,7 +99,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               AppBreakpoints.shellWidth(context, constraints.maxWidth) >=
               AppBreakpoints.workspaceMin;
           final gutter = AppBreakpoints.gutter(context, constraints.maxWidth);
-          // 九个分组全部挂载，首次点击末尾索引也能取得目标位置。
+          // 八个分组全部挂载，首次点击末尾索引也能取得目标位置。
           final content = SingleChildScrollView(
             key: _contentKey,
             controller: _scrollController,

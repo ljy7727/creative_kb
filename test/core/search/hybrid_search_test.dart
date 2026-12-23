@@ -109,7 +109,7 @@ void main() {
       expect(result.hits, hasLength(1));
       expect(result.hits.single.entry.entryName, '青云宗');
       expect(result.semanticUsed, isFalse);
-      expect(result.notice, contains('未配置嵌入模型'));
+      expect(result.notice, isNull);
       expect(result.hits.single.ftsScore, closeTo(1.0, 1e-9));
       // score = 0.6 * fts归一 + 0.6 * cos（无语义侧为 0）。
       expect(result.hits.single.score, closeTo(0.6, 1e-9));

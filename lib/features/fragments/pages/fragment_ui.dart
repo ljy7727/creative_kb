@@ -5,7 +5,7 @@ import '../../../core/db/database.dart';
 import '../../../shared/record_tile.dart';
 
 /// 未配置模型时的统一说明。
-const aiNotReadyHint = '想用 AI 整理，先到「设置 → 模型厂商」填写 API Key 并启用一个模型。';
+const aiNotReadyHint = '想用 AI 整理，先到「设置 → DeepSeek」填写 API Key。';
 
 /// 状态徽章（docs/02 B1/B2）。未整理的原始记录是常态，返回 null 不占位。
 Widget? fragmentStatusBadge(

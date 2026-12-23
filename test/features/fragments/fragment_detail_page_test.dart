@@ -176,7 +176,7 @@ void main() {
 
     await tester.tap(find.text('重新整理'));
     await tester.pumpAndSettle();
-    expect(find.text('选择强度重新整理'), findsOneWidget);
+    expect(find.text('选择思考强度重新整理'), findsOneWidget);
 
     await tester.tap(find.text('极速'));
     await tester.pumpAndSettle();

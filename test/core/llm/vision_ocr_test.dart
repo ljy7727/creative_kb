@@ -44,10 +44,10 @@ void main() {
     keyStore = _MemoryKeyStore();
     final providerId = await db.providersDao.add(
       ProvidersCompanion.insert(
-        name: '通义千问',
-        baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-        keyRef: const Value('key_qwen'),
-        presetCode: 'qwen',
+        name: 'DeepSeek',
+        baseUrl: 'https://api.deepseek.com/v1',
+        keyRef: const Value('key_ds'),
+        presetCode: 'deepseek',
       ),
     );
     await db.modelsDao.upsertModelId(
@@ -55,7 +55,7 @@ void main() {
       modelId: 'qwen-vl-max',
       displayName: 'Qwen VL Max',
     );
-    await keyStore.write('key_qwen', 'sk-qwen');
+    await keyStore.write('key_ds', 'sk-ds');
   });
 
   tearDown(() => db.close());
@@ -98,9 +98,10 @@ void main() {
 
     final request = adapter.requests.single;
     expect(request.path, contains('/chat/completions'));
-    expect(request.headers['Authorization'], 'Bearer sk-qwen');
+    expect(request.headers['Authorization'], 'Bearer sk-ds');
     final body = request.data as Map;
     expect(body['model'], 'qwen-vl-max');
+    expect(body['reasoning_effort'], 'none');
     final messages = body['messages'] as List;
     final content = (messages.single as Map)['content'] as List;
     final imagePart = content.firstWhere(
@@ -127,7 +128,7 @@ void main() {
       UsageLogsCompanion.insert(
         module: 'fragments',
         taskType: 'ocr',
-        providerName: '通义千问',
+        providerName: 'DeepSeek',
         model: 'qwen-vl-max',
         inputTokens: const Value(90),
         outputTokens: const Value(10),
@@ -178,7 +179,7 @@ void main() {
       final adapter = FakeAdapter(
         (_) async => jsonResponse(
           jsonEncode({
-            'message': 'Authorization: Bearer sk-qwen response-secret',
+            'message': 'Authorization: Bearer sk-ds response-secret',
           }),
           statusCode: status,
         ),
@@ -252,7 +253,7 @@ void main() {
       (options) async => throw DioException(
         requestOptions: options,
         type: DioExceptionType.connectionError,
-        message: 'Authorization: Bearer sk-qwen response-secret',
+        message: 'Authorization: Bearer sk-ds response-secret',
       ),
     );
     final service = VisionOcrService(
@@ -275,7 +276,7 @@ void main() {
     expect(row.outputTokens, 0);
   });
 
-  test('无视觉模型 → 明确提示配置 qwen-vl / glm-4v', () async {
+  test('无视觉模型 → 明确提示去设置 DeepSeek', () async {
     // 替换为纯文本模型。
     final provider = (await db.providersDao.getAll()).single;
     await db.modelsDao.removeByProvider(provider.id);
@@ -298,7 +299,7 @@ void main() {
         isA<VisionOcrException>().having(
           (e) => e.message,
           'message',
-          contains('视觉模型'),
+          contains('没有能识别图片的模型'),
         ),
       ),
     );

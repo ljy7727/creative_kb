@@ -64,7 +64,7 @@ abstract interface class FragmentAiInvoker {
 }
 
 /// 供「AI 是否可用」提示用的统一文案（docs/00 验收2、docs/01 第四节）。
-const aiNotConfiguredMessage = '先到「设置 → 模型厂商」填写 API Key 并启用一个模型';
+const aiNotConfiguredMessage = '先到「设置 → DeepSeek」填写 API Key';
 
 /// docs/02 B2 输出契约对应的 Schema（与 parseOptimizeOutput 同一约定）。
 const fragmentContractSchema = StructSchema.object(

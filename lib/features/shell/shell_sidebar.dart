@@ -38,10 +38,9 @@ class ShellSidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final extended = mode == SidebarMode.extended;
     return Material(
-      color: scheme.surfaceContainer,
+      color: AppSurfaces.of(context).sidebar,
       child: SizedBox(
         width: mode.width,
         child: LayoutBuilder(
@@ -137,7 +136,7 @@ class _Brand extends StatelessWidget {
               children: [
                 mark,
                 const SizedBox(width: 10),
-                Text('创作知识库', style: theme.textTheme.titleSmall),
+                Text('藏墨阁', style: theme.textTheme.titleSmall),
               ],
             )
           : Center(child: mark),

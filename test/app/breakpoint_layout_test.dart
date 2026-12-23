@@ -2,6 +2,7 @@
 import 'package:creative_kb/app.dart';
 import 'package:creative_kb/core/db/database.dart';
 import 'package:creative_kb/core/db/database_provider.dart';
+import 'package:creative_kb/features/settings/providers/appearance_provider.dart';
 import 'package:creative_kb/features/settings/providers/settings_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -58,7 +59,13 @@ void main() {
           overrides: [
             appDatabaseProvider.overrideWithValue(db),
             startupUpdateProvider.overrideWith((ref) async => null),
-            themeModeProvider.overrideWith((ref) => Stream.value(mode)),
+            initialAppearanceProvider.overrideWithValue(
+              Appearance(
+                themeId: mode == ThemeMode.dark
+                    ? 'classic-dark'
+                    : 'classic-light',
+              ),
+            ),
           ],
           child: RepaintBoundary(
             key: boundaryKey,

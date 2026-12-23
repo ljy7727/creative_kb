@@ -182,7 +182,7 @@ class _PromptOptimizePageState extends ConsumerState<PromptOptimizePage> {
               ),
               const SizedBox(height: AppTheme.inset),
               Tooltip(
-                message: aiReady ? '' : '先到「设置 → 模型厂商」填写 API Key',
+                message: aiReady ? '' : '先到「设置 → DeepSeek」填写 API Key',
                 child: FilledButton.icon(
                   onPressed: (_busy || !aiReady)
                       ? null
@@ -194,7 +194,7 @@ class _PromptOptimizePageState extends ConsumerState<PromptOptimizePage> {
               if (!aiReady) ...[
                 const SizedBox(height: AppTheme.smallGap),
                 Text(
-                  '先到「设置 → 模型厂商」填写 API Key',
+                  '先到「设置 → DeepSeek」填写 API Key',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),

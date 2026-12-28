@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 /// 自动化测试没有显卡，逐像素硬算一帧要好几秒，默认只显示静态图。
 @visibleForTesting
@@ -30,7 +31,12 @@ class _SceneViewState extends State<SceneView> {
   static const _interval = Duration(milliseconds: 45);
 
   /// 离屏画面的像素上限；画面本身柔和，放大后看不出差别，但省电得多。
-  static const _maxPixels = 600000.0;
+  /// 显卡跟不上时逐级降低。
+  static const _pixelLevels = [600000.0, 360000.0, 220000.0, 130000.0];
+
+  /// 连续这么多帧的绘制耗时中位数超过上限，就降一级。
+  static const _sampleCount = 24;
+  static const _slowRaster = Duration(milliseconds: 20);
 
   final _frame = ValueNotifier<ui.Image?>(null);
   late final AppLifecycleListener _lifecycle;
@@ -39,6 +45,8 @@ class _SceneViewState extends State<SceneView> {
   double _time = _stillTime;
   Size _size = Size.zero;
   bool _foreground = true;
+  int _level = 0;
+  final _rasters = <Duration>[];
 
   @override
   void initState() {
@@ -60,7 +68,7 @@ class _SceneViewState extends State<SceneView> {
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _stop();
     _lifecycle.dispose();
     _frame.value?.dispose();
     _frame.dispose();
@@ -87,13 +95,30 @@ class _SceneViewState extends State<SceneView> {
   void _updateTimer() {
     final run = widget.moving && _foreground && _shader != null;
     if (run == (_timer != null)) return;
+    if (!run) return _stop();
+    SchedulerBinding.instance.addTimingsCallback(_onTimings);
+    _timer = Timer.periodic(_interval, (_) {
+      _time += _interval.inMilliseconds / 1000;
+      _draw();
+    });
+  }
+
+  void _stop() {
+    if (_timer == null) return;
+    SchedulerBinding.instance.removeTimingsCallback(_onTimings);
+    _rasters.clear();
     _timer?.cancel();
-    _timer = run
-        ? Timer.periodic(_interval, (_) {
-            _time += _interval.inMilliseconds / 1000;
-            _draw();
-          })
-        : null;
+    _timer = null;
+  }
+
+  /// 只降不升：来回切换清晰度比画面稍软更显眼。
+  void _onTimings(List<ui.FrameTiming> timings) {
+    if (_level == _pixelLevels.length - 1) return;
+    _rasters.addAll([for (final timing in timings) timing.rasterDuration]);
+    if (_rasters.length < _sampleCount) return;
+    _rasters.sort();
+    if (_rasters[_rasters.length ~/ 2] > _slowRaster) _level++;
+    _rasters.clear();
   }
 
   void _resize(Size size) {
@@ -110,7 +135,7 @@ class _SceneViewState extends State<SceneView> {
     if (shader == null || _size.isEmpty) return;
     final ratio = math.min(
       1.5,
-      math.sqrt(_maxPixels / (_size.width * _size.height)),
+      math.sqrt(_pixelLevels[_level] / (_size.width * _size.height)),
     );
     final width = math.max(1, (_size.width * ratio).round());
     final height = math.max(1, (_size.height * ratio).round());

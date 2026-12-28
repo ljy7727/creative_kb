@@ -64,24 +64,22 @@ class AppSeeder {
     }
   }
 
-  /// 默认设置项（docs/02 A5/D2/A6）。
+  /// 默认设置项（docs/02 A5/D2/A6）。每次启动都会跑，一次读完再补缺。
   Future<void> seedDefaultSettings() async {
-    await _setIfAbsent(
-      AppSettingKeys.singleTaskMaxTokens,
-      _defaultSingleTaskMaxTokens,
-    );
-    await _setIfAbsent(AppSettingKeys.dailyMaxTokens, '2000000');
-    await _setIfAbsent(AppSettingKeys.defaultIntensity, 'standard');
-    await _setIfAbsent(AppSettingKeys.quickIngest, 'false');
-    await _setIfAbsent(AppSettingKeys.updateRepo, 'ljy7727/creative_kb');
-    await _setIfAbsent(AppSettingKeys.updateAutoCheck, 'true');
-  }
-
-  Future<void> _setIfAbsent(String key, String value) async {
-    if (await db.appSettingsDao.get(key) == null) {
-      await db.appSettingsDao.set(key, value);
+    final existing = await db.appSettingsDao.getAll();
+    for (final MapEntry(:key, :value) in _defaults.entries) {
+      if (!existing.containsKey(key)) await db.appSettingsDao.set(key, value);
     }
   }
+
+  static const _defaults = {
+    AppSettingKeys.singleTaskMaxTokens: _defaultSingleTaskMaxTokens,
+    AppSettingKeys.dailyMaxTokens: '2000000',
+    AppSettingKeys.defaultIntensity: 'standard',
+    AppSettingKeys.quickIngest: 'false',
+    AppSettingKeys.updateRepo: 'ljy7727/creative_kb',
+    AppSettingKeys.updateAutoCheck: 'true',
+  };
 }
 
 /// 将内置 Schema 写入 [schemasDir]（文件名 = `<id>`.json）。

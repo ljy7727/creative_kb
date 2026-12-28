@@ -10,6 +10,7 @@ import '../../../core/tasks/task_runner_provider.dart';
 import '../../../shared/dialogs.dart';
 import '../../../shared/empty_state.dart';
 import '../../../shared/intensity_picker.dart';
+import '../../../shared/markdown_style.dart';
 import '../../../shared/page_parts.dart';
 import '../../../shared/tag_chip_list.dart';
 import '../../../shared/theme.dart';
@@ -1404,7 +1405,10 @@ class _PreviewCard extends StatelessWidget {
             const Divider(height: 16),
             Align(
               alignment: Alignment.centerLeft,
-              child: MarkdownBody(data: draft.contentMd),
+              child: MarkdownBody(
+                data: draft.contentMd,
+                styleSheet: markdownStyle(theme),
+              ),
             ),
           ],
         ),

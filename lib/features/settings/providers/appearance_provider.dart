@@ -102,6 +102,17 @@ class AppearanceController extends Notifier<Appearance> {
     final initial = ref.watch(initialAppearanceProvider);
     final lifecycle = AppLifecycleListener(onResume: _checkPower);
     ref.onDispose(lifecycle.dispose);
+    bool? launchDark;
+    listenSelf((_, next) {
+      final dark = next
+          .paletteFor(
+            WidgetsBinding.instance.platformDispatcher.platformBrightness,
+          )
+          .dark;
+      if (dark == launchDark) return;
+      launchDark = dark;
+      ref.read(deviceChannelProvider).setLaunchStyle(dark: dark);
+    });
     if (initial == null) _load();
     _checkPower();
     return initial ?? const Appearance();

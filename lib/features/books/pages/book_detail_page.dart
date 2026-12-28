@@ -18,9 +18,8 @@ String bookKindLabel(String kind) => switch (kind) {
   _ => '自建',
 };
 
-/// 章节正文的单行预览：去掉 Markdown 标记。只取开头一段，长章节不全量处理。
-String chapterPreview(String content) {
-  final head = content.length > 600 ? content.substring(0, 600) : content;
+/// 章节的单行预览：去掉正文开头的 Markdown 标记。
+String chapterPreview(String head) {
   final text = head
       .replaceAll(RegExp(r'!\[[^\]]*\]\([^)]*\)'), '[图片]')
       .replaceAllMapped(RegExp(r'\[([^\]]*)\]\([^)]*\)'), (m) => m[1]!)
@@ -53,7 +52,7 @@ class BookDetailView extends ConsumerWidget {
   Future<void> _deleteChapter(
     BuildContext context,
     WidgetRef ref,
-    BookChapterRow chapter,
+    ChapterHead chapter,
   ) async {
     final confirmed = await confirmDanger(
       context,
@@ -63,6 +62,16 @@ class BookDetailView extends ConsumerWidget {
     if (confirmed) {
       await ref.read(bookServiceProvider).deleteChapter(chapter.id);
     }
+  }
+
+  Future<void> _editChapter(
+    BuildContext context,
+    WidgetRef ref,
+    ChapterHead head,
+  ) async {
+    final chapter = await ref.read(bookChaptersDaoProvider).byId(head.id);
+    if (chapter == null || !context.mounted) return;
+    _push(context, ChapterEditPage(bookId: bookId, chapter: chapter));
   }
 
   Future<void> _deleteBook(
@@ -146,7 +155,7 @@ class BookDetailView extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     BookRow book,
-    List<BookChapterRow> chapters,
+    List<ChapterHead> chapters,
   ) {
     final theme = Theme.of(context);
     final editable = book.kind == 'self';
@@ -228,7 +237,7 @@ class BookDetailView extends ConsumerWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                   subtitle: Text(
-                    chapterPreview(chapter.content),
+                    chapterPreview(chapter.head),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -240,13 +249,7 @@ class BookDetailView extends ConsumerWidget {
                       ? PopupMenuButton<String>(
                           tooltip: '章节操作',
                           onSelected: (value) => value == 'edit'
-                              ? _push(
-                                  context,
-                                  ChapterEditPage(
-                                    bookId: bookId,
-                                    chapter: chapter,
-                                  ),
-                                )
+                              ? _editChapter(context, ref, chapter)
                               : _deleteChapter(context, ref, chapter),
                           itemBuilder: (_) => const [
                             PopupMenuItem(value: 'edit', child: Text('编辑')),

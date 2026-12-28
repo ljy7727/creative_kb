@@ -1,27 +1,31 @@
-// 章节阅读页（v0.7）：Markdown 渲染、整页可滚动；
+// 章节阅读页（v0.7）：Markdown 渲染，只排版看得见的段落；
 // 图片点击后进入全屏查看器（双指/滚轮缩放 + 拖动平移）。
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/db/database.dart';
+import '../../../shared/empty_state.dart';
+import '../../../shared/markdown_style.dart';
 import '../../../shared/theme.dart';
+import '../providers/books_providers.dart';
 
-class BookReaderPage extends StatefulWidget {
+class BookReaderPage extends ConsumerStatefulWidget {
   const BookReaderPage({
     super.key,
     required this.chapters,
     this.initialIndex = 0,
   });
 
-  final List<BookChapterRow> chapters;
+  final List<ChapterHead> chapters;
   final int initialIndex;
 
   @override
-  State<BookReaderPage> createState() => _BookReaderPageState();
+  ConsumerState<BookReaderPage> createState() => _BookReaderPageState();
 }
 
-class _BookReaderPageState extends State<BookReaderPage> {
+class _BookReaderPageState extends ConsumerState<BookReaderPage> {
   static const _minFont = 14.0;
   static const _maxFont = 26.0;
 
@@ -78,6 +82,11 @@ class _BookReaderPageState extends State<BookReaderPage> {
     final theme = Theme.of(context);
     final chapter = widget.chapters[_index];
     final last = widget.chapters.length - 1;
+    final content = ref.watch(chapterContentProvider(chapter.id));
+    final textStyle = theme.textTheme.bodyLarge?.copyWith(
+      fontSize: _fontSize,
+      height: 1.85,
+    );
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
@@ -114,74 +123,61 @@ class _BookReaderPageState extends State<BookReaderPage> {
                 ),
             ],
           ),
-          // MarkdownBody 本身不滚动，必须包在滚动容器里（否则长章节无法下滑）。
-          body: SingleChildScrollView(
-            controller: _scroll,
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 760),
-                child: Padding(
-                  padding: AppTheme.readerPadding,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      MarkdownBody(
-                        data: chapter.content,
-                        styleSheet: MarkdownStyleSheet.fromTheme(theme)
-                            .copyWith(
-                              p: theme.textTheme.bodyLarge?.copyWith(
-                                fontSize: _fontSize,
-                                height: 1.85,
-                              ),
-                              listBullet: theme.textTheme.bodyLarge?.copyWith(
-                                fontSize: _fontSize,
-                                height: 1.85,
-                              ),
-                              blockSpacing: AppTheme.sectionGap,
-                            ),
-                        selectable: true,
-                        sizedImageBuilder: (config) =>
-                            _buildImage(context, config),
-                      ),
-                      if (last > 0) ...[
-                        const SizedBox(height: AppTheme.gutter),
-                        const Divider(),
-                        const SizedBox(height: AppTheme.controlGap),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            TextButton.icon(
-                              onPressed: _index > 0
-                                  ? () => _goTo(_index - 1)
-                                  : null,
-                              icon: const Icon(Icons.chevron_left),
-                              label: const Text('上一章'),
-                            ),
-                            Text(
-                              '${_index + 1} / ${last + 1}',
-                              style: theme.textTheme.labelSmall,
-                            ),
-                            TextButton.icon(
-                              onPressed: _index < last
-                                  ? () => _goTo(_index + 1)
-                                  : null,
-                              iconAlignment: IconAlignment.end,
-                              icon: const Icon(Icons.chevron_right),
-                              label: const Text('下一章'),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
+          body: switch (content) {
+            AsyncValue(:final value?) => _ChapterView(
+              key: ValueKey(chapter.id),
+              data: value,
+              controller: _scroll,
+              styleSheet: markdownStyle(theme).copyWith(
+                p: textStyle,
+                listBullet: textStyle,
+                blockSpacing: AppTheme.sectionGap,
               ),
+              sizedImageBuilder: (config) => _buildImage(context, config),
+              footer: last > 0 ? _pager(theme, last) : null,
             ),
-          ),
+            AsyncError(:final error) => EmptyState(
+              icon: Icons.error_outline,
+              title: '这一章打不开',
+              hint: '$error',
+              actionLabel: '重试',
+              onAction: () =>
+                  ref.invalidate(chapterContentProvider(chapter.id)),
+            ),
+            _ => const Center(child: CircularProgressIndicator()),
+          },
         ),
       ),
     );
   }
+
+  Widget _pager(ThemeData theme, int last) => Column(
+    children: [
+      const SizedBox(height: AppTheme.gutter),
+      const Divider(),
+      const SizedBox(height: AppTheme.controlGap),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          TextButton.icon(
+            onPressed: _index > 0 ? () => _goTo(_index - 1) : null,
+            icon: const Icon(Icons.chevron_left),
+            label: const Text('上一章'),
+          ),
+          Text(
+            '${_index + 1} / ${last + 1}',
+            style: theme.textTheme.labelSmall,
+          ),
+          TextButton.icon(
+            onPressed: _index < last ? () => _goTo(_index + 1) : null,
+            iconAlignment: IconAlignment.end,
+            icon: const Icon(Icons.chevron_right),
+            label: const Text('下一章'),
+          ),
+        ],
+      ),
+    ],
+  );
 
   Widget _buildImage(BuildContext context, MarkdownImageConfig config) {
     final source = config.uri.toString();
@@ -190,17 +186,24 @@ class _BookReaderPageState extends State<BookReaderPage> {
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
       child: const Icon(Icons.broken_image_outlined, size: 36),
     );
+    // 按显示宽度解码，几千像素宽的截图也不会占满内存；点开后看原图。
+    final width =
+        (_maxWidth.clamp(0, MediaQuery.sizeOf(context).width) *
+                MediaQuery.devicePixelRatioOf(context))
+            .round();
     final Widget image;
     if (source.startsWith('assets/')) {
       image = Image.asset(
         source,
         fit: BoxFit.fitWidth,
+        cacheWidth: width,
         errorBuilder: (_, _, _) => error,
       );
     } else if (source.startsWith('http://') || source.startsWith('https://')) {
       image = Image.network(
         source,
         fit: BoxFit.fitWidth,
+        cacheWidth: width,
         loadingBuilder: (context, child, progress) => progress == null
             ? child
             : const Padding(
@@ -301,4 +304,41 @@ class _BookReaderPageState extends State<BookReaderPage> {
       ),
     );
   }
+}
+
+/// 正文最宽多少，再宽一行太长不好读。
+const _maxWidth = 760.0;
+
+/// 逐段懒排版的 Markdown。十几万字的章节一次排完要卡住好几秒。
+class _ChapterView extends MarkdownWidget {
+  const _ChapterView({
+    super.key,
+    required super.data,
+    required this.controller,
+    required super.styleSheet,
+    required super.sizedImageBuilder,
+    this.footer,
+  }) : super(selectable: true);
+
+  final ScrollController controller;
+  final Widget? footer;
+
+  @override
+  Widget build(BuildContext context, List<Widget>? children) => LayoutBuilder(
+    builder: (context, constraints) {
+      final side = ((constraints.maxWidth - _maxWidth) / 2).clamp(
+        0.0,
+        double.infinity,
+      );
+      return ListView.builder(
+        controller: controller,
+        padding: AppTheme.readerPadding.add(
+          EdgeInsets.symmetric(horizontal: side),
+        ),
+        itemCount: children!.length + (footer == null ? 0 : 1),
+        itemBuilder: (_, index) =>
+            index < children.length ? children[index] : footer,
+      );
+    },
+  );
 }

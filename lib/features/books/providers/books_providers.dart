@@ -22,9 +22,15 @@ final bookByIdProvider = StreamProvider.family<BookRow?, int>(
 );
 
 final bookChaptersStreamProvider =
-    StreamProvider.family<List<BookChapterRow>, int>(
-      (ref, bookId) => ref.watch(bookChaptersDaoProvider).watchByBook(bookId),
+    StreamProvider.family<List<ChapterHead>, int>(
+      (ref, bookId) => ref.watch(bookChaptersDaoProvider).watchHeads(bookId),
     );
+
+/// 一章的正文；翻到哪章读哪章，离开后释放。
+final chapterContentProvider = FutureProvider.autoDispose.family<String, int>(
+  (ref, chapterId) async =>
+      (await ref.watch(bookChaptersDaoProvider).byId(chapterId))?.content ?? '',
+);
 
 final bookServiceProvider = Provider<BookService>(
   (ref) => BookService(ref.watch(appDatabaseProvider)),

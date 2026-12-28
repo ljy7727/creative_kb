@@ -9,8 +9,11 @@ java="${JAVA_HOME:-C:/Android/jdk17}/bin/java"
 out=build/release
 mkdir -p "$out"
 cp build/app/outputs/flutter-apk/app-release.apk "$out/creative_kb-android.apk"
-"$tools/aapt2" dump badging "$out/creative_kb-android.apk" | grep -q "versionName='$version'" ||
+badging=$("$tools/aapt2" dump badging "$out/creative_kb-android.apk")
+grep -q "versionName='$version'" <<<"$badging" ||
   { echo "安装包版本不是 $version，请重新打包"; exit 1; }
+grep -q "^native-code: 'arm64-v8a'[[:space:]]*$" <<<"$badging" ||
+  { echo '只发布 arm64 包，请加 --target-platform android-arm64 重新打包'; exit 1; }
 "$java" -jar "$tools/lib/apksigner.jar" verify --print-certs "$out/creative_kb-android.apk" |
   grep -q 'SHA-256 digest: 27e0e3e7' || { echo '不是固定签名，不能发布'; exit 1; }
 [ "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true ] ||

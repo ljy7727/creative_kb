@@ -1,8 +1,6 @@
 // 更新弹窗（设置页与启动自动检查共用）：
 // 展示「当前版本 → 最新版本」与 Release Notes；Android 支持应用内下载 APK
 // 并拉起系统安装器，桌面端打开 Release 页。
-import 'dart:io';
-
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
@@ -10,7 +8,9 @@ import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../shared/markdown_style.dart';
 import 'update_checker.dart';
+import 'update_downloader.dart';
 
 /// 展示更新对话框。返回后由调用方决定是否继续其它流程。
 Future<void> showUpdateDialog(BuildContext context, UpdateCheckResult result) {
@@ -32,13 +32,14 @@ class _UpdateDialog extends StatefulWidget {
 
 class _UpdateDialogState extends State<_UpdateDialog> {
   bool _downloading = false;
-  double? _progress;
+  final _progress = ValueNotifier<({double? value, String label})?>(null);
   String? _error;
   CancelToken? _cancelToken;
 
   @override
   void dispose() {
     _cancelToken?.cancel();
+    _progress.dispose();
     super.dispose();
   }
 
@@ -63,74 +64,61 @@ class _UpdateDialogState extends State<_UpdateDialog> {
     }
     setState(() {
       _downloading = true;
-      _progress = null;
       _error = null;
     });
+    _progress.value = null;
     final cancelToken = _cancelToken = CancelToken();
+    // 接收超时指多久收不到新数据；卡住就断开重连，从断点继续。
     final dio = Dio(
       BaseOptions(
         connectTimeout: const Duration(seconds: 20),
-        receiveTimeout: const Duration(minutes: 10),
+        receiveTimeout: const Duration(seconds: 30),
       ),
     );
     try {
-      final shaUrl = widget.result.apkSha256Url;
-      if (!UpdateChecker.isTrustedDownloadUrl(url) ||
-          (shaUrl != null && !UpdateChecker.isTrustedDownloadUrl(shaUrl))) {
-        throw const FormatException('下载地址不受信任');
-      }
-      final dir = await getTemporaryDirectory();
-      final fileName =
-          'creative_kb-${widget.result.latestVersion ?? 'update'}.apk';
-      final path = '${dir.path}/$fileName';
-      final part = File('$path.part');
-      // 有校验文件时先取期望摘要；取不到格式正确的摘要视为失败。
-      String? expected;
-      if (shaUrl != null) {
-        final text = await dio.get<String>(
-          shaUrl,
-          cancelToken: cancelToken,
-          options: Options(responseType: ResponseType.plain),
-        );
-        expected = UpdateChecker.parseSha256(text.data ?? '');
-        if (expected == null) {
-          throw const FormatException('校验文件格式不正确');
-        }
-      }
-      // 先写 .part，校验通过再改名，避免拉起不完整或被篡改的安装包。
-      await dio.download(
-        url,
-        part.path,
+      final file = await UpdateDownloader(dio).download(
+        url: url,
+        sha256Url: widget.result.apkSha256Url,
+        version: '${widget.result.latestVersion ?? 'update'}',
+        directory: await getTemporaryDirectory(),
         cancelToken: cancelToken,
-        onReceiveProgress: (received, total) {
-          if (!mounted) return;
-          setState(() => _progress = total > 0 ? received / total : null);
-        },
+        onProgress: _showProgress,
       );
-      if (expected != null) {
-        final actual = await UpdateChecker.sha256OfFile(part);
-        if (actual != expected) {
-          await part.delete();
-          throw const FormatException('安装包校验失败（SHA-256 不一致），已删除');
-        }
-      }
-      final target = File(path);
-      if (target.existsSync()) await target.delete();
-      await part.rename(path);
       if (!mounted) return;
-      final opened = await OpenFilex.open(path);
+      final opened = await OpenFilex.open(file.path);
       if (!mounted) return;
       if (opened.type == ResultType.done) {
         Navigator.of(context).pop();
       } else {
-        setState(() => _error = '无法拉起安装器（${opened.message}）。APK 已保存：$path');
+        setState(
+          () => _error = '无法拉起安装器（${opened.message}）。APK 已保存：${file.path}',
+        );
       }
     } catch (e) {
-      if (mounted) setState(() => _error = '下载失败：$e');
+      if (!mounted) return;
+      setState(
+        () => _error = e is DioException
+            ? CancelToken.isCancel(e)
+                  ? '已暂停，下次会接着下。'
+                  : '网络不稳定，下载中断。已下载的部分会保留，再点一次接着下。'
+            : '下载失败：$e',
+      );
     } finally {
       dio.close(force: true);
       if (mounted) setState(() => _downloading = false);
     }
+  }
+
+  /// 每秒会收到几百次通知，显示的数字变了才刷新。
+  void _showProgress(int received, int total) {
+    if (!mounted) return;
+    String mb(int bytes) => (bytes / 1048576).toStringAsFixed(1);
+    _progress.value = (
+      value: total > 0 ? (received * 100 ~/ total) / 100 : null,
+      label: total > 0
+          ? '${mb(received)} / ${mb(total)} MB'
+          : '${mb(received)} MB',
+    );
   }
 
   @override
@@ -169,17 +157,28 @@ class _UpdateDialogState extends State<_UpdateDialog> {
             else
               ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 240),
-                child: SingleChildScrollView(child: MarkdownBody(data: notes)),
+                child: SingleChildScrollView(
+                  child: MarkdownBody(
+                    data: notes,
+                    styleSheet: markdownStyle(theme),
+                  ),
+                ),
               ),
             if (_downloading) ...[
               const SizedBox(height: 16),
-              LinearProgressIndicator(value: _progress),
-              const SizedBox(height: 6),
-              Text(
-                _progress == null
-                    ? '正在下载…'
-                    : '正在下载 ${(_progress! * 100).toStringAsFixed(0)}%',
-                style: theme.textTheme.bodySmall,
+              ValueListenableBuilder(
+                valueListenable: _progress,
+                builder: (_, progress, _) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 6,
+                  children: [
+                    LinearProgressIndicator(value: progress?.value),
+                    Text(
+                      progress == null ? '正在连接…' : '正在下载 ${progress.label}',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ),
               ),
             ],
             if (_error != null) ...[
@@ -196,8 +195,10 @@ class _UpdateDialogState extends State<_UpdateDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: _downloading ? null : () => Navigator.of(context).pop(),
-          child: const Text('稍后再说'),
+          onPressed: _downloading
+              ? () => _cancelToken?.cancel()
+              : () => Navigator.of(context).pop(),
+          child: Text(_downloading ? '暂停下载' : '稍后再说'),
         ),
         FilledButton(
           onPressed: _downloading ? null : _installOrDownload,

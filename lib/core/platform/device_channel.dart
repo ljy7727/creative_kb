@@ -20,7 +20,7 @@ enum LauncherIcon {
   String get asset => 'assets/icons/${index + 1}.webp';
 }
 
-/// 与安卓端的少量交互：换桌面图标、查询省电模式。其他平台一律不可用。
+/// 与安卓端的少量交互：换桌面图标、启动画面明暗、查询省电模式。其他平台一律不可用。
 class DeviceChannel {
   const DeviceChannel();
 
@@ -38,6 +38,16 @@ class DeviceChannel {
 
   Future<void> useIcon(LauncherIcon icon) =>
       _channel.invokeMethod<void>('useIcon', icon.id);
+
+  /// 下次启动时的底色跟着主题明暗走（安卓 12 起有效）。
+  Future<void> setLaunchStyle({required bool dark}) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('launchStyle', dark ? 'dark' : 'light');
+    } on PlatformException {
+      // 只影响启动时的底色，失败不必打扰。
+    }
+  }
 
   Future<bool> powerSaving() async {
     if (!Platform.isAndroid) return false;

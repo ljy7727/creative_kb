@@ -12,6 +12,7 @@ import '../../../core/db/database_provider.dart';
 import '../../../core/llm/json_extract.dart';
 import '../../../core/llm/vision_ocr.dart';
 import '../../../core/tasks/task_runner_provider.dart';
+import '../../../shared/text_match.dart';
 import '../models/fragment_models.dart';
 import 'fragment_optimize_task.dart';
 
@@ -35,15 +36,15 @@ List<Fragment> filterFragments(
   List<Fragment> fragments,
   FragmentsFilter filter,
 ) {
-  final keyword = filter.keyword.trim().toLowerCase();
+  final keyword = filter.keyword.trim();
   return fragments.where((fragment) {
     if (filter.tag != null &&
         !decodeStringList(fragment.tags).contains(filter.tag)) {
       return false;
     }
     if (keyword.isNotEmpty &&
-        !fragment.title.toLowerCase().contains(keyword) &&
-        !fragment.rawText.toLowerCase().contains(keyword)) {
+        !containsIgnoreCase(fragment.title, keyword) &&
+        !containsIgnoreCase(fragment.rawText, keyword)) {
       return false;
     }
     return true;

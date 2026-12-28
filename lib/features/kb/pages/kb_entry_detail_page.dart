@@ -10,6 +10,7 @@ import '../../../core/tasks/task_runner_provider.dart';
 import '../../../shared/dialogs.dart';
 import '../../../shared/empty_state.dart';
 import '../../../shared/formats.dart';
+import '../../../shared/markdown_style.dart';
 import '../../../shared/page_parts.dart';
 import '../../../shared/tag_chip_list.dart';
 import '../../../shared/theme.dart';
@@ -496,7 +497,11 @@ class _ViewBodyState extends ConsumerState<_ViewBody> {
         if (entry.contentMd.isNotEmpty)
           PageSection(
             title: '正文',
-            child: MarkdownBody(data: entry.contentMd, selectable: true),
+            child: MarkdownBody(
+              data: entry.contentMd,
+              selectable: true,
+              styleSheet: markdownStyle(Theme.of(context)),
+            ),
           ),
         if (extra.isNotEmpty)
           PageSection(

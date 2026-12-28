@@ -29,6 +29,11 @@ Future<Uint8List> png(Color color) async {
 
 class _Device extends DeviceChannel {
   LauncherIcon icon = LauncherIcon.pavilion;
+  final launchStyles = <bool>[];
+
+  @override
+  Future<void> setLaunchStyle({required bool dark}) async =>
+      launchStyles.add(dark);
 
   @override
   bool get supportsIcons => true;
@@ -234,6 +239,8 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('theme-glass')));
       await tester.pumpAndSettle();
       expect(ref.read(appearanceProvider).themeId, 'glass');
+      // 默认深色，换到浅色主题后下次启动用浅色底；明暗没变不重复通知。
+      expect(device.launchStyles, [true, false]);
       await tester.tap(find.text('静态主题'));
       await tester.pumpAndSettle();
       expect(ref.read(appearanceProvider).moving, isFalse);

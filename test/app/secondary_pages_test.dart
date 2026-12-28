@@ -60,17 +60,17 @@ void main() {
       final promptId = (await db.select(db.prompts).get()).first.id;
       final book = (await db.booksDao.getAll()).first;
       final memoId = (await db.memosDao.getAll()).first.id;
-      final chapters = [
-        for (final (i, title) in ['第一章 开场', '第二章 转折'].indexed)
-          BookChapterRow(
-            id: i,
-            bookId: book.id,
+      for (final (i, title) in ['第一章 开场', '第二章 转折'].indexed) {
+        await db.bookChaptersDao.add(
+          BookChaptersCompanion.insert(
+            bookId: -1,
             chapterIndex: i,
             title: title,
-            content: '雨停后，城墙上的灯一盏接一盏亮起。\n\n守夜人发现了旧时代的地图。',
-            createdAt: DateTime(2026),
+            content: const Value('雨停后，城墙上的灯一盏接一盏亮起。\n\n守夜人发现了旧时代的地图。'),
           ),
-      ];
+        );
+      }
+      final chapters = await db.bookChaptersDao.headsOf(-1);
 
       final pages = <String, Widget>{
         'fragment': FragmentDetailPage(fragmentId: fragmentId),

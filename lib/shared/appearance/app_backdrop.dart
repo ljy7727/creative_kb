@@ -21,10 +21,19 @@ class AppBackdrop extends StatelessWidget {
   final bool moving;
   final Widget child;
 
+  /// 按屏幕大小解码，几千万像素的照片也不会占满内存；
+  /// 每 256 像素一档，拖动窗口时不会每一帧都重新解码。
+  static int _decodeWidth(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final width =
+        math.max(size.width, size.height * 0.75) *
+        MediaQuery.devicePixelRatioOf(context);
+    return math.min(2560, (width / 256).ceil() * 256);
+  }
+
   @override
   Widget build(BuildContext context) {
     final photo = this.photo;
-    final media = MediaQuery.of(context);
     return ColoredBox(
       color: palette.page,
       child: Stack(
@@ -37,13 +46,7 @@ class AppBackdrop extends StatelessWidget {
               fit: BoxFit.cover,
               gaplessPlayback: true,
               excludeFromSemantics: true,
-              // 按屏幕大小解码，几千万像素的照片也不会占满内存。
-              cacheWidth: math.min(
-                2560,
-                (math.max(media.size.width, media.size.height * 0.75) *
-                        media.devicePixelRatio)
-                    .round(),
-              ),
+              cacheWidth: _decodeWidth(context),
               errorBuilder: (_, _, _) => const SizedBox.shrink(),
             )
           else if (palette.scene)
@@ -51,7 +54,7 @@ class AppBackdrop extends StatelessWidget {
               child: SceneView(
                 key: ValueKey(palette.id),
                 id: palette.id,
-                moving: moving && !media.disableAnimations,
+                moving: moving && !MediaQuery.disableAnimationsOf(context),
               ),
             ),
           if (photo != null || palette.scene)

@@ -128,6 +128,15 @@ void main() {
     expect(s, contains('关键 词'));
   });
 
+  test('片段不会把表情符号切成半个，忽略大小写也能定位', () {
+    for (var pad = 0; pad < 4; pad++) {
+      final text = '${'a' * pad}${'😀' * 300}DeepSeek${'😀' * 300}';
+      final s = GlobalSearchService.snippet(text, ['deepseek'], radius: 5);
+      expect(s, contains('DeepSeek'));
+      expect(s.runes.any((r) => r >= 0xD800 && r <= 0xDFFF), isFalse);
+    }
+  });
+
   test('标题命中不会被大量较新的正文命中挤掉', () async {
     await db.kbEntriesDao.add(
       KbEntriesCompanion.insert(

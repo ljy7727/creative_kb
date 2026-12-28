@@ -2,62 +2,53 @@
 import 'package:creative_kb/core/db/database.dart';
 import 'package:creative_kb/features/books/pages/book_detail_page.dart';
 import 'package:creative_kb/features/books/pages/book_reader_page.dart';
+import 'package:creative_kb/features/books/providers/books_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-BookChapterRow _chapter(int id, String title, String content) => BookChapterRow(
-  id: id,
-  bookId: 1,
-  chapterIndex: id,
-  title: title,
-  content: content,
-  createdAt: DateTime(2026),
+/// 章节 id 从 0 起，正文由 [contents] 提供。
+Widget _reader(List<String> contents, {int initialIndex = 0}) => ProviderScope(
+  overrides: [
+    chapterContentProvider.overrideWith((ref, id) async => contents[id]),
+  ],
+  child: MaterialApp(
+    home: BookReaderPage(
+      chapters: [
+        for (var i = 0; i < contents.length; i++)
+          ChapterHead(id: i, title: '第${i + 1}章'),
+      ],
+      initialIndex: initialIndex,
+    ),
+  ),
 );
 
 void main() {
-  testWidgets('长章节可以上下滚动', (tester) async {
+  testWidgets('长章节可以上下滚动，并且只排版看得见的段落', (tester) async {
     final longText = List.generate(
-      80,
+      2000,
       (i) => '## 第 $i 节\n\n这是第 $i 节的内容，用于验证阅读页可以正常上下滚动。',
     ).join('\n\n');
-    await tester.pumpWidget(
-      MaterialApp(
-        home: BookReaderPage(chapters: [_chapter(0, '测试章节', longText)]),
-      ),
-    );
+    await tester.pumpWidget(_reader([longText]));
     await tester.pumpAndSettle();
+    expect(find.text('第 0 节'), findsOneWidget);
+    expect(find.byType(SelectableText).evaluate().length, lessThan(80));
 
-    expect(find.byType(SingleChildScrollView), findsOneWidget);
-    final scrollable = find.descendant(
-      of: find.byType(SingleChildScrollView),
-      matching: find.byType(Scrollable),
-    );
-    final state = tester.state<ScrollableState>(scrollable.first);
-    final before = state.position.pixels;
-    await tester.drag(
-      find.byType(SingleChildScrollView),
-      const Offset(0, -600),
-    );
+    await tester.drag(find.byType(ListView), const Offset(0, -600));
     await tester.pumpAndSettle();
-    final after = tester
-        .state<ScrollableState>(scrollable.first)
-        .position
-        .pixels;
-    expect(after, greaterThan(before));
+    expect(
+      tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position
+          .pixels,
+      greaterThan(0),
+    );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('上一章、下一章、方向键与目录都能切换章节', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: BookReaderPage(
-          chapters: [
-            for (var i = 0; i < 3; i++) _chapter(i, '第${i + 1}章', '正文$i'),
-          ],
-          initialIndex: 1,
-        ),
-      ),
-    );
+    await tester.pumpWidget(_reader(['正文0', '正文1', '正文2'], initialIndex: 1));
     await tester.pumpAndSettle();
     expect(find.text('2 / 3'), findsOneWidget);
 

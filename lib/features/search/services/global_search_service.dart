@@ -6,6 +6,7 @@ import 'package:drift/drift.dart';
 
 import '../../../core/db/database.dart';
 import '../../../core/db/like.dart';
+import '../../../shared/text_match.dart';
 
 enum GlobalSearchKind {
   fragment('灵感'),
@@ -118,29 +119,35 @@ class GlobalSearchService {
   ) => OrderingTerm.desc(_allTokens(tokens, [title]));
 
   static bool _containsAll(String text, List<String> tokens) {
-    final lower = text.toLowerCase();
-    return tokens.every((t) => lower.contains(t.toLowerCase()));
+    return tokens.every((t) => containsIgnoreCase(text, t));
+  }
+
+  static int _firstMatch(String text, List<String> tokens) {
+    var at = -1;
+    for (final token in tokens) {
+      final i = indexOfIgnoreCase(text, token);
+      if (i >= 0 && (at < 0 || i < at)) at = i;
+    }
+    return at;
   }
 
   /// 取首个命中词附近的片段，压缩空白；未命中时取开头。
+  /// 只处理命中处前后一小段，整章十几万字也不会卡住界面。
   static String snippet(String text, List<String> tokens, {int radius = 36}) {
-    final flat = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final match = _firstMatch(text, tokens);
+    final from = match < 0 ? 0 : (match - radius * 6).clamp(0, text.length);
+    final to = ((match < 0 ? 0 : match) + radius * 12).clamp(0, text.length);
+    final flat = safeSubstring(
+      text,
+      from,
+      to,
+    ).replaceAll(RegExp(r'\s+'), ' ').trim();
     if (flat.isEmpty) return '';
-    final lower = flat.toLowerCase();
-    var at = -1;
-    for (final t in tokens) {
-      final i = lower.indexOf(t.toLowerCase());
-      if (i >= 0 && (at < 0 || i < at)) at = i;
-    }
-    if (at < 0) {
-      return flat.length <= radius * 2
-          ? flat
-          : '${flat.substring(0, radius * 2)}…';
-    }
-    final start = (at - radius).clamp(0, flat.length);
-    final end = (at + radius * 2).clamp(0, flat.length);
-    return '${start > 0 ? '…' : ''}${flat.substring(start, end)}'
-        '${end < flat.length ? '…' : ''}';
+    final at = _firstMatch(flat, tokens);
+    final start = at < 0 ? 0 : (at - radius).clamp(0, flat.length);
+    final end = ((at < 0 ? 0 : at) + radius * 2).clamp(0, flat.length);
+    return '${from + start > 0 ? '…' : ''}${safeSubstring(flat, start, end)}'
+        '${end < flat.length || to < text.length ? '…' : ''}';
   }
 
   List<GlobalSearchHit> _rank(List<GlobalSearchHit> hits) {
@@ -328,8 +335,7 @@ class GlobalSearchService {
   }
 
   static bool _containsAny(String text, List<String> tokens) {
-    final lower = text.toLowerCase();
-    return tokens.any((t) => lower.contains(t.toLowerCase()));
+    return tokens.any((t) => containsIgnoreCase(text, t));
   }
 
   static String _firstLine(String text) {

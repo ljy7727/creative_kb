@@ -108,7 +108,7 @@ Future<void> openGlobalSearchHit(
         }
         return;
       }
-      final chapters = await db.bookChaptersDao.byBook(chapter.bookId);
+      final chapters = await db.bookChaptersDao.headsOf(chapter.bookId);
       if (!context.mounted) return;
       await navigator.push(
         MaterialPageRoute<void>(

@@ -12,6 +12,7 @@ import '../../../shared/dialogs.dart';
 import '../../../shared/empty_state.dart';
 import '../../../shared/formats.dart';
 import '../../../shared/intensity_picker.dart';
+import '../../../shared/markdown_style.dart';
 import '../../../shared/page_parts.dart';
 import '../../../shared/tag_chip_list.dart';
 import '../../../shared/theme.dart';
@@ -352,7 +353,7 @@ class _OptimizedContent extends StatelessWidget {
           MarkdownBody(
             data: item.content,
             selectable: true,
-            styleSheet: MarkdownStyleSheet.fromTheme(theme)
+            styleSheet: markdownStyle(theme)
                 .copyWith(p: theme.textTheme.bodyLarge),
           ),
         ] else if (!optimizing && fragment.status != FragmentStatus.failed)

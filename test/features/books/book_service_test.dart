@@ -2,6 +2,7 @@
 import 'package:creative_kb/core/db/database.dart';
 import 'package:creative_kb/features/books/services/book_import_service.dart';
 import 'package:creative_kb/features/books/services/book_service.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -73,5 +74,22 @@ void main() {
     final book = await db.booksDao.byId(id);
     expect(book!.kind, 'imported');
     expect(book.sourceUrl, 'https://example.com/a');
+  });
+
+  test('章节列表按顺序只取正文开头', () async {
+    for (final index in [1, 0]) {
+      await db.bookChaptersDao.add(
+        BookChaptersCompanion.insert(
+          bookId: 7,
+          chapterIndex: index,
+          title: '第$index章',
+          content: Value('$index${'长' * 5000}'),
+        ),
+      );
+    }
+    final heads = await db.bookChaptersDao.headsOf(7);
+    expect([for (final head in heads) head.title], ['第0章', '第1章']);
+    expect(heads.first.head, startsWith('0长'));
+    expect(heads.first.head.length, BookChaptersDao.headLength);
   });
 }

@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/db/database.dart';
 import '../../../core/router.dart';
 import '../../../shared/breakpoints.dart';
 import '../../../shared/empty_state.dart';
 import '../../../shared/record_tile.dart';
+import '../../../shared/text_match.dart';
 import '../../../shared/theme.dart';
 import '../../../shared/workspace_frame.dart';
 import '../../../shared/workspace_header.dart';
@@ -56,6 +58,37 @@ class _KbPageState extends ConsumerState<KbPage> {
         .push(MaterialPageRoute<void>(builder: (_) => const KbResearchPage()));
   }
 
+  (List<KbEntry>, String, String?, _EntrySort)? _visibleFor;
+  List<KbEntry> _visible = const [];
+
+  /// 筛选加排序后的条目；条件没变就用上次的结果，选中条目时不重算。
+  List<KbEntry> _visibleEntries(List<KbEntry> entries, String keyword) {
+    final key = (entries, keyword, _selectedCategory, _sort);
+    if (key == _visibleFor) return _visible;
+    final category = _selectedCategory;
+    final result = [
+      for (final entry in entries)
+        if ((category == null ||
+                inCategorySubtree(entry.categoryPath, category)) &&
+            (keyword.isEmpty ||
+                containsIgnoreCase(entry.entryName, keyword) ||
+                containsIgnoreCase(entry.summary, keyword) ||
+                containsIgnoreCase(entry.tags, keyword) ||
+                containsIgnoreCase(entry.contentMd, keyword)))
+          entry,
+    ];
+    result.sort((a, b) {
+      final order = switch (_sort) {
+        _EntrySort.updated => b.updatedAt.compareTo(a.updatedAt),
+        _EntrySort.created => b.createdAt.compareTo(a.createdAt),
+        _EntrySort.name => a.entryName.compareTo(b.entryName),
+      };
+      return order != 0 ? order : b.id.compareTo(a.id);
+    });
+    _visibleFor = key;
+    return _visible = result;
+  }
+
   GlobalKey _detailKey = GlobalKey();
 
   Future<void> _selectEntry(int? id) async {
@@ -94,34 +127,14 @@ class _KbPageState extends ConsumerState<KbPage> {
         ),
         data: (entries) {
           final tree = ref.watch(kbCategoriesStreamProvider).value ?? const [];
-          final categoryPaths = [
+          final nodes = buildCategoryTree([
             for (final c in tree) c.path,
             // 条目引用但分类行缺失的路径也纳入树，保证可筛选。
-            for (final e in entries)
-              if (!tree.any((c) => c.path == e.categoryPath)) e.categoryPath,
-          ];
-          final nodes = buildCategoryTree(categoryPaths);
+            for (final e in entries) e.categoryPath,
+          ]);
           final counts = ref.watch(kbCategoryCountsProvider);
-          final keyword = _keyword.trim().toLowerCase();
-          final visible = entries.where((entry) {
-            return (_selectedCategory == null ||
-                    inCategorySubtree(
-                      entry.categoryPath,
-                      _selectedCategory!,
-                    )) &&
-                (keyword.isEmpty ||
-                    '${entry.entryName} ${entry.summary} ${entry.contentMd} ${entry.tags}'
-                        .toLowerCase()
-                        .contains(keyword));
-          }).toList();
-          visible.sort((a, b) {
-            final order = switch (_sort) {
-              _EntrySort.updated => b.updatedAt.compareTo(a.updatedAt),
-              _EntrySort.created => b.createdAt.compareTo(a.createdAt),
-              _EntrySort.name => a.entryName.compareTo(b.entryName),
-            };
-            return order != 0 ? order : b.id.compareTo(a.id);
-          });
+          final keyword = _keyword.trim();
+          final visible = _visibleEntries(entries, keyword);
           return LayoutBuilder(
             builder: (context, constraints) {
               final width = constraints.maxWidth;

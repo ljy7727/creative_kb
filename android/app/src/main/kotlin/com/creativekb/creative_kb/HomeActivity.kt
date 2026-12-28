@@ -2,6 +2,7 @@ package com.creativekb.creative_kb
 
 import android.content.ComponentName
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.PowerManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -16,6 +17,16 @@ class HomeActivity : FlutterActivity() {
                 when (call.method) {
                     "powerSaving" ->
                         result.success(getSystemService(PowerManager::class.java).isPowerSaveMode)
+                    "launchStyle" -> {
+                        // 系统会记住，下次启动时生效。
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            splashScreen.setSplashScreenTheme(
+                                if (call.arguments == "light") R.style.LaunchThemeLight
+                                else R.style.LaunchTheme,
+                            )
+                        }
+                        result.success(null)
+                    }
                     "currentIcon" -> result.success(currentIcon())
                     "useIcon" -> {
                         val id = call.arguments as? String

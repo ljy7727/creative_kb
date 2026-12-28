@@ -17,6 +17,17 @@ val releaseSigning: Properties? =
         Properties().apply { file(path).inputStream().use { load(it) } }
     }
 
+// --target-platform 只管 Flutter 自己的库，插件仍会带上其他架构的零碎文件，
+// 那些架构的手机会装得上却打不开，这里一并去掉。
+val skippedAbis: Collection<String> =
+    (findProperty("target-platform") as String?)?.split(",")?.let { targets ->
+        mapOf(
+            "android-arm" to "armeabi-v7a",
+            "android-arm64" to "arm64-v8a",
+            "android-x64" to "x86_64",
+        ).filterKeys { it !in targets }.values
+    } ?: emptyList()
+
 android {
     namespace = "com.creativekb.creative_kb"
     compileSdk = flutter.compileSdkVersion
@@ -40,6 +51,14 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+    }
+
+    // 压缩原生库：安装包小一半以上，从 GitHub 下载更快；代价是安装时要解压一次。
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            excludes += skippedAbis.map { "lib/$it/**" }
+        }
     }
 
     signingConfigs {
